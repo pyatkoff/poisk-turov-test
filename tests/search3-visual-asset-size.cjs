@@ -160,6 +160,11 @@ async function disabledSourceAPI(file){
  // The clean entry can only pair with its own controller, filters and
  // renderer. Bound initial savings and the total cost after activation.
  const entry=fs.readFileSync(path.join(root,entryApp.target),'utf8');
+ for(const form of [entry,fs.readFileSync(path.join(root,manifest.home.target),'utf8')]){
+  assert(form.includes('[data-search3-early]'),'respect ready field handoff');
+  assert(!form.includes('#fixture-description')&&!form.includes('anytour:data-status'),'skip preview-only descriptions');
+ }
+ assert(fs.readFileSync(path.join(root,full.target),'utf8').includes('#fixture-description'),'preserve prototype tools');
  const result=fs.readFileSync(path.join(root,resultView.target),'utf8');
  const panel=fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8');
  const flightOwner=fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8');

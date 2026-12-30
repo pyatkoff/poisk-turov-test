@@ -327,6 +327,54 @@ function viewportProjection(code,home=false){
  return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
   owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
 }
+// The two empty LIVE forms can have a validated, editable preview before
+// their controller arrives. Never reset that country to the placeholder or
+// disable the focused picker while prepare() claims the resolved catalogue.
+// A slow read, retry, changed route or submitted preview keeps the busy UI.
+function formHandoff(source){
+ const assert=require('node:assert/strict');
+ // The public renderer removes the prototype tools. Skip their status
+ // listener and the three boot-time descriptions. The full app retains both.
+ const listener="window.addEventListener('anytour:data-status',()=>updateFixtureDescription());";
+ const init=source.indexOf('async function bootRealData(){');
+ const done=source.indexOf("document.addEventListener('click'",init);
+ const bootBody=source.slice(init,done);
+ assert(init>=0&&done>init&&bootBody.split('updateFixtureDescription();').length===4&&
+  source.split(listener).length===2,'review prototype description owner');
+ source=(source.slice(0,init)+bootBody.replaceAll('updateFixtureDescription();','void 0;')+source.slice(done))
+  .replace(listener,'');
+ const start=source.indexOf('function updateSearchUI(deferCompact=false){');
+ const end=source.indexOf('function renderCatalogError(',start);
+ const boot="$$('[data-action=\"retry-catalog\"]').forEach(button=>button.disabled=true);updateSearchUI();";
+ assert(start>=0&&end>start&&source.split(boot).length===2,'form handoff owner changed');
+ const input=source.slice(start,end);
+ // Replace writes only to plain labels. Keep their evaluation order and
+ // replace any nested markup, even if its visible text happens to match.
+ const labels=['origin-label','destination-label','destination-detail','dates-label',
+  'nights-label','guests-label','guests-detail','form-conflict','meal-label','budget-label'];
+ const body=require('acorn').parse(input,{ecmaVersion:2022}).body[0].body;
+ const edits=[];
+ for(const statement of body.body){
+  const assign=statement.expression;
+  if(assign?.type!=='AssignmentExpression'||assign.operator!=='='||assign.left.property?.name!=='textContent')continue;
+  const target=assign.left.object;
+  const id=/^\$\('#([a-z-]+)'\)$/.exec(input.slice(target.start,target.end))?.[1];
+  if(id)edits.push({id,start:assign.start,end:assign.end,value:input.slice(assign.right.start,assign.right.end)});
+ }
+ assert.deepEqual(edits.map(e=>e.id),labels,'review changed form labels');
+ let output=input;
+ for(const {id,start,end,value}of edits.reverse()){
+  output=output.slice(0,start)+"writeFormLabel('"+id+"',("+value+"))"+output.slice(end);
+ }
+ assert(!source.includes('writeFormLabel'),'form label name collision');
+ function writeFormLabel(id,value){
+  const node=document.getElementById(id);
+  if(node.firstElementChild||node.textContent!==value)node.textContent=value;
+ }
+ const code=source.slice(0,start)+writeFormLabel.toString()+'\n'+output+source.slice(end);
+ const ready=`emptyInitialForm&&!savedTourReturn&&!catalogLoadGeneration&&publicBootstrap?.selected&&$('#search-form[data-search3-early][aria-busy="false"]')`;
+ return code.replace(boot,()=>boot.replace('updateSearchUI();','if(!('+ready+'))updateSearchUI();'));
+}
 async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
  start=viewportProjection(start);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
@@ -347,7 +395,7 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
  const url="visualResource('result-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
- let initial=replaceOnce(fixedModalState(core),marker,controller);
+ let initial=formHandoff(replaceOnce(fixedModalState(core),marker,controller));
  // Apply the same scheduling when the renderer is already available at
  // submit. Keep the desktop filter panel synchronous and deep links intact.
  initial=replaceOnce(initial,'renderResults(options);updateSearchUI(options?.deferFilterPanel);',
@@ -359,4 +407,4 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
-module.exports={viewportProjection,splitResults,deferHotelActions,fixedModalState};
+module.exports={formHandoff,viewportProjection,splitResults,deferHotelActions,fixedModalState};

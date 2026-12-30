@@ -421,7 +421,8 @@ async function build(root,{publicLive=false}={}){
   if(relative==='prototype-search/lead.js')leadSource=source;
   if(relative==='visual-search/app.js'){
    appSource=source;
-   const variant=await homeForm(source,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
+   const landing=require('./result-views.cjs').formHandoff(source);
+   const variant=await homeForm(landing,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
    const gzip=zlib.gzipSync(variant,{level:9}).length;
    assert(gzip<zlib.gzipSync(code,{level:9}).length*0.65,'home must save at least 35%');
    fs.writeFileSync(path.join(root,target),variant);

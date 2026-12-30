@@ -162,6 +162,40 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
             $css = str_replace('url(./assets/', 'url(/visual-search/assets/', $css);
             if (preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
         }
+        // A clean home embeds the DS2 shell. Keep every variable, base rule
+        // and responsive header override. The shared component classes belong
+        // to other pages. Only trim the inspected template and sheet pairing.
+        if ($file === 'design-system-v2.css'
+            && $digest === '9d7cd0c1c330b7aa04bd87e5e0a9f0756c594f27803a67302330ab33a604aa70') {
+            $templates = [
+                'home-v1.php' => ['70f187bce3bf631cc80e199c804423543563d2df459c8a89c2c09c203d10c0e1'],
+                'site-header-v2.php' => ['a31026a8fb723ac71df72e282dc8e7b716c488aeecb4b8d97fc430f9b117fcd3'],
+                'visual-search/index.html' => ['96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'],
+                'site-footer-v1.php' => ['bf21442d0012437ef35c6a014a232e0e262f958cc238960c3a16b473ff3ba71d',
+                    '227af9691189f7b6de3211bdccc927e8ad01c96d7c6b1db5156ef823f4bd20e7'],
+            ];
+            $known = true;
+            foreach ($templates as $name => $pins) {
+                $template = dirname(__DIR__) . '/' . $name;
+                if (!is_file($template) || is_link($template) || !is_readable($template)
+                    || !in_array(hash_file('sha256', $template), $pins, true)) {
+                    $known = false;
+                    break;
+                }
+            }
+            if ($known) {
+                $css = preg_replace([
+                    '~\.at-container\{.*?(?=@media\(max-width:1024px\))~',
+                    '~\.(?:at-container|at-title-xl|at-copy|at-home-|mobile-search-sticky)[^{}]*\{[^{}]*\}~',
+                    '~/\* Mobile iOS [^*]+\*/|@media\(max-width:430px\)\{\}~',
+                ], '', $css) ?? $css;
+            }
+        }
+        // The derivative signatures have already been checked on disk. No
+        // script expands the landing sheets, unlike the direct result entry.
+        if ($index < 2) {
+            $css = preg_replace('~\A/\* Search3 home [a-f0-9]{64} \*/\n~', '', $css) ?? $css;
+        }
         // The home shell repeats the three Inter faces already present in
         // the embedded form. Only skip an exact match after URL rebasing
         // and normalization of the shell printer's whitespace.
