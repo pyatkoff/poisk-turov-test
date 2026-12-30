@@ -90,6 +90,18 @@ async function disabledSourceAPI(file){
  vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),{window,URL,setTimeout,clearTimeout,structuredClone});
  const adapter=window.AnyTourPrototypeData;
  assert(Object.isFrozen(adapter));
+ // Inlining price helpers must not duplicate reads or treat a zero fuel
+ // surcharge as absent. Exercise both the shared and public adapters.
+ const reads=[];
+ const flight={get price(){reads.push('price');return {get value(){reads.push('value');return '125000'}}}};
+ assert.equal(adapter.variantPrice(null,flight),125000);
+ assert.deepEqual(reads,['price','value']);
+ assert.equal(adapter.variantPrice(null,{price:0}),null);
+ const tour={get fuelCharge(){reads.push('tour');return 3000}};
+ assert.equal(adapter.fuel(tour,{fuelCharge:{value:0}}),0);
+ assert.equal(adapter.fuel(tour,{fuelCharge:''}),null);
+ assert.equal(adapter.fuel(tour,{}),3000);
+ assert.deepEqual(reads,['price','value','tour']);
  const api=Reflect.ownKeys(adapter).map(k=>[k,typeof adapter[k],adapter[k]?.name,adapter[k]?.length]);
  for(const offer of [null,{}, {provider:'andromeda',raw:{quoteRequired:true}}]){
   assert.equal(adapter.hasAndromedaQuoteAttempt(offer),false);
