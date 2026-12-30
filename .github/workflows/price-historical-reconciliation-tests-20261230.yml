@@ -1,0 +1,34 @@
+name: PRICE fenced historical reconciliation tests
+on:
+  pull_request:
+    branches: ['ops/price-pilot-sample-20261127']
+    paths:
+      - 'ops/price-pilot/reconcile-fenced-20261230.py'
+      - 'ops/price-pilot/reconcile-plan-20261230.json'
+      - 'ops/price-pilot/test-reconcile-fenced-20261230.py'
+      - 'ops/price-pilot/reconcile-20261230.md'
+      - '.github/workflows/price-historical-reconciliation-tests-20261230.yml'
+  push:
+    branches: ['fix/price-history-fenced-reconciliation-20261230']
+    paths:
+      - 'ops/price-pilot/reconcile-fenced-20261230.py'
+      - 'ops/price-pilot/reconcile-plan-20261230.json'
+      - 'ops/price-pilot/test-reconcile-fenced-20261230.py'
+      - 'ops/price-pilot/reconcile-20261230.md'
+      - '.github/workflows/price-historical-reconciliation-tests-20261230.yml'
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test source-only reconciliation; never run production carrier
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ops/price-pilot/reconcile-fenced-20261230.py
+          python3 -B ops/price-pilot/test-reconcile-fenced-20261230.py
