@@ -5,6 +5,7 @@
 // order instead. Only the build walks the CSS, never the browser.
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
+const {gzipSync}=require('node:zlib');
 const hash=text=>crypto.createHash('sha256').update(text).digest('hex');
 function inline(source){
  const css=source.replaceAll('url(./assets/', 'url(/visual-search/assets/');
@@ -43,6 +44,27 @@ function restore(base,parts){
  }
  return text;
 }
+// Compress only the literal gaps between the copied form ranges. Codes are
+// two UTF-8 bytes and one UTF-16 unit. Never reinterpret an existing code.
+function unpack(parts,words){
+ return parts.map(s=>typeof s==='string'?s.replace(/[\u0100-\u02ff]/g,c=>words[c.charCodeAt(0)-256]):s);
+}
+function packedParts(parts){
+ const tokens=/[a-zA-Z-]{3,}/g,counts=new Map();
+ for(const part of parts){
+  if(typeof part!=='string')continue;
+  if(/[\u0100-\u02ff]/.test(part))return null;
+  for(const word of part.match(tokens)||[])counts.set(word,(counts.get(word)||0)+1);
+ }
+ // Estimate the benefit after dictionary storage, then check real gzip.
+ const gain=word=>(word.length-2)*counts.get(word)-word.length-3;
+ const words=[...counts.keys()].filter(w=>gain(w)>0).sort((a,b)=>gain(b)-gain(a)).slice(0,512);
+ if(!words.length)return null;
+ const codes=new Map(words.map((word,i)=>[word,String.fromCharCode(i+256)]));
+ const packed=parts.map(s=>typeof s==='string'?s.replace(tokens,w=>codes.get(w)||w):s);
+ assert.deepEqual(unpack(packed,words),parts);
+ return '('+unpack.toString()+')('+JSON.stringify(packed)+','+JSON.stringify(words)+')';
+}
 function compileStyles(entry,form,mobile,styles,controls){
  const base=inline(form)+'\n'+inline(mobile);
  const full=inline(styles)+'\n'+inline(controls);
@@ -52,9 +74,13 @@ function compileStyles(entry,form,mobile,styles,controls){
  // The transport contains data, not generated executable CSS expressions.
  // Source and output are pinned independently. A version mismatch falls
  // back to the same external sheets as the ordinary search.
- const code='/* Search3 resultstyles '+signature+' */\n'+
+ const render=body=>'/* Search3 resultstyles '+signature+' */\n'+
   '"use strict";window.AnyTourResultStylesV1=Object.freeze({url:document.currentScript.src,sha:"'+hash(full)+
-  '",expand:base=>('+restore.toString()+')(base,'+JSON.stringify(parts)+')});\n';
+  '",expand:base=>('+restore.toString()+')(base,'+body+')});\n';
+ const plain=render(JSON.stringify(parts)),packed=packedParts(parts);
+ const candidate=packed&&render(packed);
+ const code=candidate&&Buffer.byteLength(candidate)<Buffer.byteLength(plain)
+  &&[6,9].every(level=>gzipSync(candidate,{level}).length<gzipSync(plain,{level}).length)?candidate:plain;
  return {base,full,code};
 }
 module.exports={compileStyles,inline,ranges,restore};

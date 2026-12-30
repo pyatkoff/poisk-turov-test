@@ -159,7 +159,9 @@ function resultController(version,url,count,connect,install){
    const focused=message.contains(active)||active===document.body||active===$('#results');
    message.remove();waiting=null;
    renderResults(mobileRunOptions(searchResponse));
-   updateSearchUI();
+   // On desktop, share the sticky header measurement with the focus frame.
+   // The mobile layout needs its route bar and clearance as the cards mount.
+   updateSearchUI(innerWidth>1100);
    if(focused&&!modalType&&!searchEditSession)focusSubmittedResults();
   }
   function retry(){
@@ -346,6 +348,10 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=replaceOnce(fixedModalState(core),marker,controller);
+ // Apply the same scheduling when the renderer is already available at
+ // submit. Keep the desktop filter panel synchronous and deep links intact.
+ initial=replaceOnce(initial,'renderResults(options);updateSearchUI(options?.deferFilterPanel);',
+  'renderResults(options);updateSearchUI(true);');
  // The traveller may open the editor during loading. In that case the
  // regular renderer deliberately leaves the previous cards untouched.
  // If no cards have ever been painted, cancel must paint that snapshot.

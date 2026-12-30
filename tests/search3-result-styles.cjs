@@ -63,6 +63,25 @@ for(const source of new Set([base,compact,compact+wait])){
  assert.equal(sha(result),owner.sha);
 }
 for(const level of [6,9])assert(zip(code,level)<.85*(zip(styles,level)+zip(controls,level)));
+// The compact representation must save both transfer and source bytes.
+// Derive the plain form from the same ranges, including the original SHA.
+function plainModule(result){
+ const header=result.code.slice(0,result.code.indexOf('expand:base=>'));
+ return header+'expand:base=>('+restore.toString()+')(base,'+JSON.stringify(ranges(result.base,result.full))+')});\n';
+}
+const plain=plainModule({code,base:compact,full:expected});
+assert(Buffer.byteLength(code)<Buffer.byteLength(plain));
+for(const level of [6,9])assert(zip(code,level)<zip(plain,level),'dictionary must reduce gzip '+level);
+const corruptCode=code.replace(/[\u0100-\u02ff]/,c=>String.fromCharCode(c.charCodeAt(0)^1));
+assert.notEqual(code,corruptCode);
+const corrupt=evaluate(corruptCode);
+assert.notEqual(sha(corrupt.expand(base)),corrupt.sha,'a modified dictionary reference must fail the full SHA');
+for(const css of ['.tiny{}','.long-identifier{background-color:transparent}'.repeat(300),
+ 'a{content:"\u0100\u02ff"}'+styles]){
+ const variant=compileStyles('entry','','',css,'');
+ assert.equal(variant.code,plainModule(variant),'avoid tiny, highly compressible or conflicting dictionaries');
+ assert.equal(evaluate(variant.code).expand(variant.base),variant.full);
+}
 const damaged=base.replace("font-family:'Inter'","font-family:'InTer'");
 assert.notEqual(damaged,base);
 assert.notEqual(sha(owner.expand(damaged)),owner.sha,'reject stale copied ranges');
@@ -97,7 +116,7 @@ const start=controller.indexOf('function resultController('),end=controller.inde
 assert(start>=0&&end>start);
 const expression='('+controller.slice(start,end+2)+')("v","/view.js",1,fn=>fn(),install)';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-async function exercise(mode){
+async function exercise(mode,submitEarly=false,innerWidth=1280){
  const order=[],loads=[],events={},calls=[];
  let inserted;
  const insertion=new Promise(resolve=>{inserted=resolve;});
@@ -111,11 +130,11 @@ async function exercise(mode){
  order.push(old,header);
  const button={addEventListener(type,listener){events[type]=listener;}};
  const noop=()=>{},document={body:{},createElement:make,addEventListener:noop};
- const env={window:{AnyTourResultStylesV1:mode==='stale'?{...owner,url:'obsolete'}:owner},
-  document,URL,location:{href:origin},TextEncoder,Uint8Array,crypto:mode==='unavailable'?{}:webcrypto,
+ const env={window:{AnyTourResultStylesV1:mode==='stale'?{...owner,url:'obsolete'}:mode==='corrupt'?corrupt:owner},
+  document,innerWidth,URL,location:{href:origin},TextEncoder,Uint8Array,crypto:mode==='unavailable'?{}:webcrypto,
   state:{hasSearched:true},navigator:{},searchResponse:{},modalType:'',searchEditSession:null,
   updateURL:noop,renderResultHeadings:noop,updateNav:noop,renderSummary:noop,refreshResultPickerPreviews:noop,
-  updateSearchUI:noop,mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
+  updateSearchUI:defer=>{assert.equal(defer,innerWidth>1100);calls.push('header');},mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
   $:s=>({'style[data-search3-base]':old,'#search-form .search-submit':button,'#results':{before:noop}})[s],
   setTimeout:noop,clearTimeout:noop,
   createPresentationLoader(get,source){
@@ -129,6 +148,10 @@ async function exercise(mode){
   }};
  const [before]=vm.runInNewContext(expression,env);
  events.pointerdown({isTrusted:true});
+ if(submitEarly){
+  assert.equal(before({}),true,'an immediate submit must wait for the pending styles');
+  assert.deepEqual(calls,[]);
+ }
  // The first insertion and any synchronous replacement happen in the
  // same task. Wait on the DOM event even when WebCrypto is busy.
  let timer;
@@ -152,6 +175,13 @@ async function exercise(mode){
   staged[0].onload();
  }
  await settle();
+ if(submitEarly){
+  assert.deepEqual(calls,['install','paint','header'],'update the route bar once after rendering the cards');
+  assert.deepEqual(order,[...staged,header]);
+  assert(staged.every(n=>n.media==='all'));
+  assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort());
+  return;
+ }
  assert.deepEqual(calls,[],'intent may prepare but must not mount the results');
  assert(staged.every(n=>n.media==='not all'));
  assert.equal(before({}),false,'prepared styles must let the original renderer paint synchronously');
@@ -164,7 +194,10 @@ async function exercise(mode){
  assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort(),'one request per owner');
 }
 (async()=>{
- for(const mode of ['ready','damaged','stale','error','blocked','unavailable'])await exercise(mode);
+ for(const mode of ['ready','damaged','corrupt','stale','error','blocked','unavailable']){
+  await exercise(mode);
+  for(const width of [390,1100,1101,1280])await exercise(mode,true,width);
+ }
  console.log('PASS result styles: exact restoration, SHA, UTF-16, unsafe URLs, delayed activation and fallback. gzip6',
   zip(styles,6)+zip(controls,6),'→',zip(code,6));
 })().catch(err=>{console.error(err.message.slice(0,300),err.stack.split('\n').slice(-5));process.exitCode=1;});
