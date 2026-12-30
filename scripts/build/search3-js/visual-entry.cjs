@@ -367,11 +367,12 @@ async function publicData(code,hashes,privateNames=[]){
  // Keep the remaining continuation (ANEX) and every TV branch untouched.
  const input=code.replace(continuation,'').replace(resume,'').replace(search,'null').replace(quote,'null');
  assert(!/\b(?:andromedaUrl|andromedaApi|andromedaQuoteApi)\b/.test(input),'unaccounted public endpoint');
- const result=await terser.minify(input,{
+ const split=await require('./selected-data.cjs').splitSelectedData(input,hash);
+ const result=await terser.minify(split.initial,{
   compress:{defaults:false,dead_code:true,unused:true,join_vars:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
-   reduce_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
+   reduce_vars:true,reduce_funcs:true,collapse_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:retainedNames(privateNames),keep_classnames:true,
-  format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:3,keep_quoted_props:true,keep_numbers:true}
+  format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_quoted_props:true,keep_numbers:true}
  });
  function api(source){
   const body=parsed(source).tree.body.at(-1).expression.callee.body.body;
@@ -381,7 +382,7 @@ async function publicData(code,hashes,privateNames=[]){
   return assignment.right.arguments[0].properties.map(p=>[p.key.name,p.kind]);
  }
  assert.deepEqual(api(result.code),api(code),'public data export changed');
- return '/* Search3 publicdata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n';
+ return {code:'/* Search3 selecteddata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n',split};
 }
 
 const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js']);
@@ -430,7 +431,7 @@ async function build(root){
  }
  const owner=files.find(f=>f.target==='prototype-search/data.js');
  const config=files.find(f=>f.target==='visual-search/public-config-v1.js');
- const publicCode=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings);
+ const {code:publicCode,split:adapter}=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings);
  const liveData={source:owner.source,source_sha256:owner.source_sha256,target:'visual-search/public-data-v1.js',
   sha256:hash(publicCode),served:Buffer.byteLength(publicCode),gzip:zlib.gzipSync(publicCode,{level:9}).length};
  assert(liveData.gzip<owner.gzip_after*.9,'public data must save at least 10%');
@@ -461,7 +462,8 @@ async function build(root){
  const {app,view,version,moved,entry}=await require('./live-views.cjs').splitLive(
   appSource,parents,retainedNames(appOwner.private_function_bindings),groupBlockConstants,units,
   fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'),
-  fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'));
+  fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter);
+ liveData.onDemand={target:'visual-search/tour-view-v2.js',version:adapter.version,moved:adapter.moved};
  function writeView(name,code){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);

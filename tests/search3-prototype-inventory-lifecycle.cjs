@@ -3,6 +3,12 @@
 // parser; every HTTP/rt.api response is controlled. No supplier or database I/O.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
 const rootDir=path.resolve(__dirname,'..');
+// Optional second pass over the same fixtures, with the actual LIVE pair.
+// Only the canonical adapter supports a configured Andromeda endpoint.
+const selectedBuild=process.argv[2]==='--selected-build'&&path.resolve(process.argv[3]);
+const selectedUnits=selectedBuild&&['public-data-v1.js','tour-view-v2.js'].map(name=>
+ new vm.Script(fs.readFileSync(path.join(selectedBuild,'visual-search',name),'utf8'),{filename:name}));
+let pairedFixtures=0;
 const prototypeDataSource=fs.readFileSync(path.join(rootDir,'v2/prototype-search/data.js'),'utf8');
 const prototypeAppSource=fs.readFileSync(path.join(rootDir,'v2/prototype-search/app.js'),'utf8');
 assert.doesNotMatch(prototypeDataSource,/\b(?:rehydrateCached|cachedRehydration|rehydrateAnexCached|rehydrateAndromedaCached)\b/,
@@ -213,7 +219,13 @@ function harness({emptyPublic=false,publicResults=live,URLClass=URL,database,api
  win.addEventListener('anytour:quote-failure',event=>quoteFailures.push(event.detail));
  const sandbox={window:win,fetch,URL:URLClass,URLSearchParams,AbortController,DOMException,structuredClone,console,crypto:crypto.webcrypto,TextEncoder,Date:class extends Date{static now(){return clock();}},setTimeout:win.setTimeout,clearTimeout:win.clearTimeout};
  vm.createContext(sandbox);
- for(const name of ['search3-canonical-profiles-v1.js','search3-local-db-provider-v1.js','prototype-search/data.js'])vm.runInContext(fs.readFileSync(path.join(rootDir,'v2',name),'utf8'),sandbox,{filename:name});
+ const paired=selectedUnits&&!native&&!andromedaQuote;
+ for(const name of ['search3-canonical-profiles-v1.js','search3-local-db-provider-v1.js',...(paired?[]:['prototype-search/data.js'])])
+  vm.runInContext(fs.readFileSync(path.join(rootDir,'v2',name),'utf8'),sandbox,{filename:name});
+ if(paired){
+  for(const unit of selectedUnits)unit.runInContext(sandbox);
+  pairedFixtures++;
+ }
  const data=win.AnyTourPrototypeData;
  if(!emptyPublic){data.catalog.departures.push({id:1,name:'Москва'});data.catalog.countries.push({id:4,name:'Турция',tourvisorIds:['4']});}
  const start=async(filters={min:0,max:null})=>{await data.search(structuredClone(trip),event=>{events.push(event);onEvent?.(event,data);},[],filters);await flush();};
@@ -2347,6 +2359,10 @@ process.once('beforeExit',incomplete);
   pendingTest=name;
   await fn();
   console.log('PASS',name);
+ }
+ if(selectedBuild){
+  assert(pairedFixtures>0);
+  console.log('LIVE paired data and selected view fixtures',pairedFixtures);
  }
  console.log('SEARCH3_PROTOTYPE_INVENTORY_LIFECYCLE_OK',tests.length);
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>process.off('beforeExit',incomplete));

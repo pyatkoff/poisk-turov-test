@@ -103,6 +103,17 @@ async function disabledSourceAPI(file){
  assert.equal(adapter.fuel(tour,{}),3000);
  assert.deepEqual(reads,['price','value','tour']);
  const api=Reflect.ownKeys(adapter).map(k=>[k,typeof adapter[k],adapter[k]?.name,adapter[k]?.length]);
+ if(file===manifest.liveData.target){
+  // Loading the wrong tour bundle must never run a check or poison a retry.
+  let calls=0;
+  await assert.rejects(adapter.quote({}),/Selected adapter mismatch/);
+  window.AnyTourSelectedViewV1={adapterVersion:'stale',createAdapter(){calls++;}};
+  await assert.rejects(adapter.verifyAnexPackage({}),/Selected adapter mismatch/);
+  assert.equal(calls,0);
+  vm.runInNewContext(fs.readFileSync(path.join(root,manifest.tourView.target),'utf8'),{window});
+  assert.equal(window.AnyTourSelectedViewV1.adapterVersion,manifest.liveData.onDemand.version);
+  await assert.rejects(adapter.verifyAnexPackage(null),e=>!e.message.includes('adapter mismatch'));
+ }
  for(const offer of [null,{}, {provider:'andromeda',raw:{quoteRequired:true}}]){
   assert.equal(adapter.hasAndromedaQuoteAttempt(offer),false);
   await assert.rejects(adapter.verifyAndromeda(offer),e=>e.code==='offer_expired'&&e.retryable===false);
@@ -132,7 +143,20 @@ async function disabledSourceAPI(file){
  assert.equal(liveApp.onDemand.target,tourView.target);
  assert(liveApp.gzip<full.gzip_after*.82,'reduce the initial app by at least 18%');
  const total=full.gzip_after+units.reduce((bytes,code)=>bytes+zlib.gzipSync(code,{level:9}).length,0);
- assert(liveApp.gzip+tourView.gzip<total*1.02,'limit total cost including selected tours');
+ // The selected view now includes the eight offer-only transport methods.
+ // Charge both halves to the same budget, including the previous 35,491 B
+ // adapter. Also cap the initial half and check every deferred export.
+ assert(liveApp.gzip+tourView.gzip+manifest.liveData.gzip<total*1.02+35491,'limit total cost including selected tours');
+ assert(manifest.liveData.gzip<28000&&entryApp.gzip<47000,'keep selected operations out of the empty form');
+ const adapter=manifest.liveData.onDemand;
+ assert.equal(adapter.target,tourView.target);
+ const target={};vm.runInNewContext(selected,{window:target});
+ assert.equal(adapter.version,target.AnyTourSelectedViewV1.adapterVersion);
+ assert.equal(typeof target.AnyTourSelectedViewV1.createAdapter,'function');
+ for(const name of ['quote','flights','verifyAnexFlights','verifyAnexAdditional','verifyAnexConcrete','verifyAnexPackage','messengerHandoff','expandAnexGroup']){
+  assert(adapter.moved.includes(name),name);
+ }
+ for(const name of ['init','calendarPrices','search','stop','requireOfferMeals','lookupHotels'])assert(!adapter.moved.includes(name),name);
  // The clean entry can only pair with its own controller, filters and
  // renderer. Bound initial savings and the total cost after activation.
  const entry=fs.readFileSync(path.join(root,entryApp.target),'utf8');
@@ -152,7 +176,7 @@ async function disabledSourceAPI(file){
  assert.equal(resultContext.window.AnyTourResultViewV1.version,entryApp.onDemand.version);
  assert(entry.includes(resultView.sha256.slice(0,12)));
  assert(entry.includes(entryApp.onDemand.version)&&result.includes(entryApp.onDemand.version));
- for(const name of ['createResultPanel','renderReadyResults','renderResultCards','renderHotelDetails','openFilters','renderGallery'])
+ for(const name of ['createResultPanel','renderReadyResults','renderResultCards','renderHotelDetails','openFilters','renderGallery','resultModalRoute','anexApplicationReloadRecord','flightDateText','priceNote','offerActionLabel','cardPriceNote','roomLabel'])
   assert(entryApp.onDemand.moved.includes(name),name);
  for(const name of ['renderResults','renderResultHeadings','refreshResultPickerPreviews','openDates','mergeSearchResults','prepareSearchRun','bootRealData','openGuests'])
   assert(!entryApp.onDemand.moved.includes(name),name);
@@ -166,7 +190,7 @@ async function disabledSourceAPI(file){
  assert.equal(hash(contents),liveData.sha256);
  assert.equal(liveData.gzip,zlib.gzipSync(contents,{level:9}).length);
  const pins=[fullData,config].map(name=>hash(fs.readFileSync(path.join(root,name)))).join(' ');
- assert(contents.toString().startsWith('/* Search3 publicdata '+pins+' */\n'));
+ assert(contents.toString().startsWith('/* Search3 selecteddata '+pins+' */\n'));
  assert(liveData.gzip<manifest.files.find(f=>f.target===fullData).gzip_after*.9);
  assert.deepEqual(await disabledSourceAPI(liveData.target),await disabledSourceAPI(fullData));
  // Keep the literal tagged template in this test source despite outer quoting.

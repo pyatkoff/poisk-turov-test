@@ -10,10 +10,12 @@ const selectedHelpers=[
  'offerQuoteErrorText','rememberProviderView','selectionStepsHTML',
  'tourvisorFlightUncertain','canExplainFlightPrice','fuelAmount','fuelIncludedInPrice','fuelText',
  'leadReadyOffer','hasSelectedHotelFlights','withFlightPair','otherAnexOperator',
- 'messengerActive','anexAdditionalUnconfirmed','contactActionLabel','messengerContactOnly'
+ 'messengerActive','anexAdditionalUnconfirmed','contactActionLabel','messengerContactOnly',
+ 'needsRefresh','refreshOfferActionLabel','refreshOfferNotice','priceNote','roomLabel',
+ 'flightDateText','flightPairFor','offerCountText','previousOfferListStep','isAnexMinimum'
 ];
 const actions=[
- 'createResultPanel','renderReadyResults',
+ 'createResultPanel','renderReadyResults','resultModalRoute','providerHistoryRoute','anexApplicationReloadRecord',
  'renderResultCards','renderCalendarStrip','renderActive','renderSearchStatus',
  'renderMoreResultCards','renderFavorites','openAllOffers','renderOfferList',
  'renderHotelDetails','openHotelDetails','renderGallery','refreshOpenHotelRooms',
@@ -263,7 +265,49 @@ function fixedModalState(source){
  for(const [a,b] of edits.reverse())source=source.slice(0,a)+'(void 0)'+source.slice(b);
  return source;
 }
+// History for rooms, gallery and offers can only exist after the first
+// result mount. Keep the pickers and route fallback in the initial form.
+function deferResultHistory(code,replaceOnce){
+ const start=code.indexOf(" if(!homeFormOnly){\n  if(type==='flights'){const o=flightDraft?.base");
+ const end=code.indexOf(" if(type==='dates')return {type,source:dateContext",start);
+ if(start<0||end<=start)throw Error('Missing result history block');
+ const block=code.slice(start,end);
+ require('node:assert/strict').deepEqual(Array.from(block.matchAll(/if\(type==='([^']+)'/g),m=>m[1]),
+  ['flights','selected-tour','offer','all-offers','hotel-details','hotel-details','gallery']);
+ const head='function uiRoute(){';
+ return replaceOnce(replaceOnce(code,block,' const detail=resultModalRoute(type);if(detail)return detail;\n'),
+  head,'function resultModalRoute(type){'+block+'}\n'+head);
+}
+// Offer-only formatters are lexical arrows. Expose just these reviewed
+// functions to the same dependency analysis as the other declarations.
+// A new eager caller keeps its helper in the entry or fails the selected
+// view guard. Preserve the original parameters and expression verbatim.
+function offerFunctions(source){
+ const assert=require('node:assert/strict');
+ const names=new Set([
+  'flightDateText','flightLabel','needsRefresh','offerActionLabel','refreshOfferActionLabel',
+  'refreshOfferNotice','cachedPriceNote','priceNote','cardPriceNote','offerMetaNote',
+  'roomLabel','ratingText','flightPairFor','offerGroupKey','sharedOfferNote',
+  'offerCountText','offerSearchContext','byId'
+ ]);
+ const tree=require('acorn').parse(source,{ecmaVersion:2022});
+ const body=tree.body.at(-1).expression.callee.body.body;
+ for(const node of body.slice().reverse()){
+  if(node.type!=='VariableDeclaration'||!names.has(node.declarations[0].id.name))continue;
+  const [{id,init}]=node.declarations;
+  assert(node.kind==='const'&&node.declarations.length===1&&init.type==='ArrowFunctionExpression'
+   &&!init.async&&init.params.every(p=>p.type==='Identifier'),id.name);
+  const text=source.slice(init.body.start,init.body.end);
+  assert(!/\b(?:this|super|arguments)\b/.test(text),id.name);
+  const block=init.expression?'{return ('+text+');}':text;
+  source=source.slice(0,node.start)+'function '+id.name+'('+init.params.map(p=>p.name).join(',')+')'+block+source.slice(node.end);
+  names.delete(id.name);
+ }
+ assert.equal(names.size,0,'missing offer formatters: '+[...names]);
+ return source;
+}
 async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
+ start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
  // transition. The full list sort and paint are needed only after mount.
@@ -275,10 +319,7 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
  const marker='void ('+resultController.toString()+');';
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
  const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
- // The only flight reference retained on the clean entry is a callback
- // passed to the selected-tour factory. Never evaluate flight UI at boot.
- const rest=replaceOnce(core,'const flightDateText = s=>{const iso=window.AnyTourFlightDisplayV1.calendarDay(s);', '');
- if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(rest))throw Error('Unexpected early flight dependency');
+ if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
  const version=hash(JSON.stringify([hash(app),hash(panel),hash(flight),bind,args,actions]));
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
  const url="visualResource('result-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";

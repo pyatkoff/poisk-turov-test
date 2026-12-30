@@ -32,15 +32,21 @@ const icon = n => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${pa
 const hydrate = () => $$('[data-icon]').forEach(el=>{el.outerHTML=icon(el.dataset.icon)});
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Reuse presentation formatters across cards and calendar cells.
-const amountFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
-const calendarAmountFormatter=new Intl.NumberFormat('ru-RU',{useGrouping:false,minimumFractionDigits:1,maximumFractionDigits:1});
-const shortAmountFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
-const ratingFormatter=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1});
-const dayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'});
-const fullDayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
-const monthFormatter=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
-const departureDayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'});
-const calendarMonthFormatter=new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'});
+const amountFormatter=lazyFormatter(Intl.NumberFormat,{maximumFractionDigits:2});
+const calendarAmountFormatter=lazyFormatter(Intl.NumberFormat,{useGrouping:false,minimumFractionDigits:1,maximumFractionDigits:1});
+const shortAmountFormatter=lazyFormatter(Intl.NumberFormat,{maximumFractionDigits:1});
+const ratingFormatter=lazyFormatter(Intl.NumberFormat,{minimumFractionDigits:1,maximumFractionDigits:1});
+const dayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'short',timeZone:'UTC'});
+const fullDayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const monthFormatter=lazyFormatter(Intl.DateTimeFormat,{month:'long',year:'numeric',timeZone:'UTC'});
+const departureDayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'long',timeZone:'UTC'});
+const calendarMonthFormatter=lazyFormatter(Intl.DateTimeFormat,{month:'long',timeZone:'UTC'});
+// A clean form only needs the date range. Construct other ICU formatters
+// on first use and keep them for all subsequent calendar cells and cards.
+function lazyFormatter(Formatter,options){
+ let formatter;
+ return {format:value=>(formatter??=new Formatter('ru-RU',options)).format(value)};
+}
 const money = n => amountFormatter.format(Number(n))+' ₽';
 const shortAmount = (n,calendar=false) => calendar?(n>=1000000?String(Math.round(n/1000)):calendarAmountFormatter.format(n/1000)):shortAmountFormatter.format(n/1000);
 const shortMoney = n => shortAmount(n)+' тыс.';
@@ -5716,9 +5722,14 @@ if(homeFormOnly)addEventListener('pageshow',event=>{
  state.hasSearched=false;updateSearchUI();
 });
 // The trip bar follows this document's viewport, including in the responsive preview.
-function updateCompactSearch(){
+function updateCompactSearch(measure=false){
  const bar=$('#compact-search'),rootStyle=document.documentElement.style;
  if(homeFormOnly){bar.hidden=true;rootStyle.removeProperty('--compact-search-clearance');return;}
+ // Boot and catalogue hydration can rewrite the same empty form before
+ // paint. Measure its hidden bar once in the existing scroll/resize frame.
+ if(!measure&&emptyInitialForm&&!state.hasSearched&&bar.hidden&&!location.search&&!location.hash&&!history.state){
+  scheduleCompactSearch();return;
+ }
  const mobileResults=innerWidth<=760&&state.hasSearched&&$('#search-form').hidden&&!searchEditSession;
  document.body.classList.toggle('mobile-results',mobileResults);
  bar.hidden=!mobileResults&&$('#search').getBoundingClientRect().bottom>88;
@@ -5730,7 +5741,7 @@ function updateCompactSearch(){
  else rootStyle.setProperty('--compact-search-clearance',(bar.offsetHeight+8)+'px');
 }
 function scheduleCompactSearch(){
- if(!compactSearchFrame)compactSearchFrame=requestAnimationFrame(()=>{compactSearchFrame=0;updateCompactSearch();});
+ if(!compactSearchFrame)compactSearchFrame=requestAnimationFrame(()=>{compactSearchFrame=0;updateCompactSearch(true);});
 }
 if(!homeFormOnly){
 addEventListener('scroll',scheduleCompactSearch,{passive:true});

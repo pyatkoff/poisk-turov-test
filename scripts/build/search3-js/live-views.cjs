@@ -183,7 +183,7 @@ function viewController(version,url,count,connect){
  }
  return [warm,...Array.from({length:count},(_,i)=>(...args)=>invoke(i,args))];
 }
-async function splitLive(source,pins,privateNames,group,units,panel,flight){
+async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
  const compact=async code=>{
@@ -196,7 +196,11 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight){
   return group(result.code)+'\n';
  };
  // Preserve strict mode, and terminate each IIFE before the next owner.
- const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
+ for(const method of require('./selected-data.cjs').methods){
+  const access=new RegExp('\\.'+method+'\\s*\\(');
+  assert(!access.test(core)&&access.test(bind),'selected API used before view: '+method);
+ }
+ const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({adapterVersion:'"+adapter.version+"',createAdapter:"+adapter.bind+",version:'"+version+"',create:"+bind+"});");
  const url="visualResource('tour-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
  const controller='const [warmTourView,'+actions.join(',')+']=('+viewController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'));';
  let start=replaceOnce(core,'const popularity=window.AnyTourHotelPopularityV1;',controller+'\nconst popularity=window.AnyTourHotelPopularityV1;');

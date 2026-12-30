@@ -224,7 +224,7 @@ class PublicCandidateTest(unittest.TestCase):
         public_data = "visual-search/public-data-v1.js"
         owners = ["prototype-search/data.js", "visual-search/public-config-v1.js"]
         pins = " ".join(self.tool.file_metadata(site / path)["sha256"] for path in owners)
-        self.assertTrue((site / public_data).read_text().startswith("/* Search3 publicdata " + pins + " */\n"))
+        self.assertTrue((site / public_data).read_text().startswith("/* Search3 selecteddata " + pins + " */\n"))
         self.assertEqual((site / public_data).read_bytes(), (self.live / "overlay" / public_data).read_bytes())
         self.assertFalse((self.review / "site" / public_data).exists())
         data_variant = "visual-search/home-data-v1.js"

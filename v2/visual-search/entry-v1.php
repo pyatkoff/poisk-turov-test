@@ -676,28 +676,32 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $graph = array_values(array_diff($graph, $unused));
             }
         }
-        // Specialize the regular public search only. Both the preloaded and the
-        // executed path must change together. Keep the original in every package.
+        // A selected-data adapter must never be paired with the old app.
+        // On mixed releases keep the canonical data owner and both messenger
+        // scripts. Older complete public adapters are still usable on their own.
         if ($mode === 'public-live' && $cleanRoute === '/poisk-turov/' && !$standalone
-            && ($config['publicBase'] ?? null) === $cleanRoute
-            && v2_visual_variant($dataScript, 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata', $versions)) {
+            && ($config['publicBase'] ?? null) === $cleanRoute) {
             $index = array_search($dataScript, $graph, true);
-            if ($index !== false) {
-                $dataScript = './public-data-v1.js';
-                $graph[$index] = $dataScript;
+            $deferredContact = ['../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js'];
+            $paired = end($graph) === './app.js' && in_array('./public-contact-v1.js', $graph, true)
+                && !array_diff($deferredContact, $graph);
+            $selected = $paired && v2_visual_variant($dataScript, 'public-data-v1.js',
+                ['./public-config-v1.js'], 'selecteddata', $versions);
+            if ($index !== false && ($selected || v2_visual_variant($dataScript, 'public-data-v1.js',
+                ['./public-config-v1.js'], 'publicdata', $versions))) {
+                $split = $paired && v2_visual_variant('app.js', 'public-app-v1.js',
+                    ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
+                     ...$deferredContact, './tour-view-v2.js'], 'liveapp', $versions);
+                if (!$selected || $split) {
+                    $dataScript = './public-data-v1.js';
+                    $graph[$index] = $dataScript;
+                }
+                if ($split) {
+                    $graph = array_values(array_diff($graph, $deferredContact));
+                    $app = './public-app-v1.js';
+                    $graph[count($graph) - 1] = $app;
+                }
             }
-        }
-        $deferredContact = ['../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js'];
-        // A missing/stale tour view must never strand a visitor after a search.
-        // Validate every parent before changing either the script or its preload.
-        if ($mode === 'public-live' && $cleanRoute === '/poisk-turov/' && !$standalone
-            && $dataScript === './public-data-v1.js' && end($graph) === './app.js'
-            && in_array('./public-contact-v1.js', $graph, true) && !array_diff($deferredContact, $graph)
-            && v2_visual_variant('app.js', 'public-app-v1.js',
-                ['./public-config-v1.js', './live-bridge.js', $dataScript, './public-contact-v1.js', ...$deferredContact, './tour-view-v2.js'], 'liveapp', $versions)) {
-            $graph = array_values(array_diff($graph, $deferredContact));
-            $app = './public-app-v1.js';
-            $graph[count($graph) - 1] = $app;
         }
         if ($emptyEntry) {
             // Start the two largest scripts early. Keep execution in the official defer order.
@@ -745,7 +749,8 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             if ($src === './public-bootstrap-v1.js' && $mode === 'public-live' && $emptyEntry
                 && $cleanRoute === '/' && $dataScript === './home-data-v1.js' && $app === './home-form-v1.js'
                 && ($config['publicBase'] ?? null) === '/poisk-turov/'
-                && v2_visual_variant('../prototype-search/data.js', 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata', $versions)) {
+                && (v2_visual_variant('../prototype-search/data.js', 'public-data-v1.js', ['./public-config-v1.js'], 'publicdata', $versions)
+                    || v2_visual_variant('../prototype-search/data.js', 'public-data-v1.js', ['./public-config-v1.js'], 'selecteddata', $versions))) {
                 $style = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
                 $data = v2_visual_search_public_asset_url('./public-data-v1.js', $config, $versions);
                 $attributes .= ' data-search3-result-hints="' . $style . ' ' . $data . '"';

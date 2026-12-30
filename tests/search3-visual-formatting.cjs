@@ -24,8 +24,17 @@ const native={
 let constructions=0;
 const context={Intl:{NumberFormat:class extends Intl.NumberFormat{constructor(...args){super(...args);constructions++;}},DateTimeFormat:class extends Intl.DateTimeFormat{constructor(...args){super(...args);constructions++;}}}};
 vm.createContext(context);vm.runInContext(owner(source),context);const api=context.api;
+assert.equal(constructions,0,'no locale work at module evaluation');
+assert.equal(api.departureRangeText('2026-09-14','2026-09-22'),'14–22 сентября');
+assert.equal(constructions,1,'empty form needs only its departure label');
+assert.equal(api.departureRangeText('2026-09-28','2026-10-03'),'28 сент — 3 окт');
+assert.equal(constructions,2,'a cross-month stay adds only the short date formatter');
 function observations(api){return [...numbers.flatMap(n=>[api.money(n),api.shortMoney(n)]),...dates.flatMap(s=>[api.dateText(s),api.dateLong(s)]),...ratings.map(rating=>api.ratingText({rating}))];}
 const expected=observations(native),actual=observations(api);assert.deepEqual(actual,expected,'same date/amount/rating text, including invalid and non-finite inputs');
+assert.equal(constructions,6,'card values reuse the date formatter without building the calendar');
+const calendarSample=()=>vm.runInContext("[shortAmount(133500.5,true),formatDate(monthFormatter,dateObj('2026-10-01')),formatDate(calendarMonthFormatter,dateObj('2026-10-01'))].join('|')",context);
+assert.equal(calendarSample(),'133,5|октябрь 2026 г.|октябрь');
+assert.equal(calendarSample(),'133,5|октябрь 2026 г.|октябрь');
 const before=constructions;
 for(let i=0;i<20;i++)assert.deepEqual(observations(api),expected);
 assert.equal(constructions,before,'no per-cell/per-card formatter construction');

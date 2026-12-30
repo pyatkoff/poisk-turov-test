@@ -652,6 +652,23 @@ class PublicEntryTest(unittest.TestCase):
             finally:
                 owner.write_bytes(original)
 
+        # The paired adapter can only be used with its exact selected view.
+        stamp("public-data-v1.js", "selecteddata", [self.root / "prototype-search/data.js", config])
+        stamp("public-app-v1.js", "liveapp", owners)
+        for query in ("", "country=4&searched=1"):
+            uri = "/poisk-turov/" + ("?" + query if query else "")
+            self.assertIn("public-data-v1.js", self.render(query=query, uri=uri)[0])
+            for owner in [*owners, self.visual / "public-app-v1.js"]:
+                original = owner.read_bytes()
+                try:
+                    owner.write_bytes(b"partial")
+                    html = self.render(query=query, uri=uri)[0]
+                    self.assertNotIn("public-data-v1.js", html)
+                    self.assertNotIn("public-app-v1.js", html)
+                    self.assertIn("/prototype-search/data.js?", html)
+                finally:
+                    owner.write_bytes(original)
+
     def test_compact_contact_only_on_matched_public_live_search(self):
         contact = self.visual / "public-contact-v1.js"
         owners = [self.root / "prototype-search/lead.js", self.visual / "app.js",
