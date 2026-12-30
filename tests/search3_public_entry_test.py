@@ -150,6 +150,20 @@ class PublicEntryTest(unittest.TestCase):
         compressed = tag[:-1] + '-gzip"'
         gzip_match = {"If-None-Match": compressed, "Accept-Encoding": "gzip"}
         self.assertEqual(fetch(**gzip_match), (304, first[1], compressed, b""))
+        # If-None-Match uses weak comparison, including lists with commas
+        # inside quoted opaque values. Preserve the exact gzip suffix.
+        for value, expected in [
+            ('"other,version", ' + tag, tag),
+            (tag + ', W/"old"', tag),
+            (tag[2:], tag),
+            ('W/"old",\t' + compressed[2:], compressed),
+            ('"old", ' + compressed + ', "other"', compressed),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(fetch(**{"If-None-Match": value}), (304, first[1], expected, b""))
+        for value in ('"old", "stale"', tag + ', invalid', 'broken, ' + tag,
+                      '*, ' + tag, '"unclosed, ' + tag, 'w/' + tag[2:], compressed + ', ' + tag):
+            self.assertEqual(fetch(**{"If-None-Match": value}), first)
         for other in (tag[:-1] + '-gzip-gzip"', tag[:-1] + '-other"', 'W/"outdated-gzip"', '*'):
             self.assertEqual(fetch(**{"If-None-Match": other}), first)
         for override in [
@@ -160,6 +174,8 @@ class PublicEntryTest(unittest.TestCase):
             with self.subTest(override=override):
                 self.assertEqual(fetch(**override, **match)[:3], (200, "no-store", None))
                 self.assertEqual(fetch(**override, **gzip_match)[:3], (200, "no-store", None))
+                self.assertEqual(fetch(**override, **{"If-None-Match": '"old", ' + tag})[:3],
+                                 (200, "no-store", None))
         site = self.root / "site_conf.php"
         for policy in ["Set-Cookie: session=test", "Cache-Control: no-store", "Pragma: no-cache"]:
             site.write_text(f"<?php header('{policy}');")

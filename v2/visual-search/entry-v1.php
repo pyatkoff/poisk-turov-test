@@ -438,6 +438,31 @@ function v2_visual_search_validate_form(string $html): bool
     // Keep that exact validator on revalidation of the same anonymous HTML.
     $match = trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '');
     $gzipTag = 'W/"' . $hash . '-gzip"';
+    // Fast path for ordinary browser requests. Proxies may send a list.
+    // Weak comparison ignores W/ but never the encoding suffix. A comma
+    // inside an opaque value is data, so parse whole tags before matching.
+    if ($match !== '' && $match !== $tag && $match !== $gzipTag) {
+        $selected = '';
+        $offset = 0;
+        $length = strlen($match);
+        while ($offset < $length) {
+            if (!preg_match('/\\G(?:W\\/)?("[\\x21\\x23-\\x7e\\x80-\\xff]*")[ \\t]*(?:,[ \\t]*(?=\\S)|\\z)/',
+                $match, $parts, 0, $offset)) {
+                $selected = '';
+                break;
+            }
+            $offset += strlen($parts[0]);
+            $candidate = 'W/' . $parts[1];
+            if ($candidate !== $tag && $candidate !== $gzipTag) continue;
+            // An ambiguous representation is safer to resend.
+            if ($selected !== '' && $selected !== $candidate) {
+                $selected = '';
+                break;
+            }
+            $selected = $candidate;
+        }
+        $match = $selected;
+    }
     if ($match === $gzipTag) $tag = $gzipTag;
     header('Cache-Control: private, max-age=60, must-revalidate');
     header('Vary: Cookie, Authorization', false);
