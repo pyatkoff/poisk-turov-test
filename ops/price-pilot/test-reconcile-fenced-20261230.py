@@ -3,6 +3,9 @@ import datetime as dt
 import importlib.util
 import json
 import pathlib
+import sys
+import types
+from contextlib import ExitStack
 import tempfile
 import unittest
 from unittest import mock
@@ -81,5 +84,66 @@ class Tests(unittest.TestCase):
             m=manifest(d);self.state['receipts'][d['date']]={'target':d['candidate'],'manifest':m,'source':m['source'],'attempts':0}
         r.validate_state(self.state,DAYS);new=r.final_journal(self.state,DAYS);self.assertEqual(len(json.loads(new)['dates']),31);self.state['final']={'journal_sha256':r.digest(new)};r.validate_state(self.state,DAYS)
         self.state['final']['journal_sha256']='bad';self.assertRaises(r.Stop,r.validate_state,self.state,DAYS)
+
+class IntegrationTests(unittest.TestCase):
+    """Exercise the normal CLI controller in a fake state directory; no network/DB."""
+    def setUp(self):
+        self.stack=ExitStack();self.addCleanup(self.stack.close)
+        self.home=pathlib.Path(self.stack.enter_context(tempfile.TemporaryDirectory()));self.root=self.home/'.anytour-price-result';self.root.mkdir()
+        self.pkg=self.root/'releases'/r.RELEASE;self.pkg.mkdir(parents=True)
+        self.marker=self.root/'publication-pending';self.original_marker=(r.RELEASE+' both 2026-12-11T03:18:28Z\n').encode();self.marker.write_bytes(self.original_marker);self.marker.chmod(0o600)
+        self.journal=self.root/'publication.json';self.original_journal=b'{"version":1,"dates":{}}';self.journal.write_bytes(self.original_journal);self.journal.chmod(0o600)
+        active=self.root/'active-release';active.write_text(r.RELEASE+'\n');active.chmod(0o600)
+        for name in ('dispatch.lock','publication.lock','return_ed25519'):
+            path=self.root/name;path.write_bytes(b'');path.chmod(0o600)
+        self.config=self.home/'www/anytoour.ru/data/db-v1.php';self.config.parent.mkdir(parents=True);self.config.write_bytes(b'fixture')
+        pins={}
+        source="""import json,pathlib
+VPS='fixture'
+class Transfer:
+    def __init__(self,key,known): pass
+    def manifest(self,day): return json.loads((pathlib.Path(__file__).parent/'manifests.json').read_text())[day]
+def private_file(p):return True
+def snapshot_identity(m):return {'exact':{k:m[k] for k in ('groups','observations','sha256')},'coarse':m['coarse']}
+def fresh_today(m,now):pass
+"""
+        for name in r.PINS:
+            data=source.encode() if name=='rolling-publication.py' else b'fixture\n';(self.pkg/name).write_bytes(data);pins[name]=r.blob(data)
+        (self.pkg/'manifests.json').write_text(json.dumps({d['date']:manifest(d) for d in DAYS}))
+        self.actual={d['date']:copy.deepcopy(d['before']) for d in DAYS};self.applies=[];self.fail_after_commit=False
+        current=r.parse_time('2026-12-30T06:00:00Z')
+        fixture_plan=copy.deepcopy(PLAN);fixture_plan['journal_sha256']=r.digest(self.original_journal);self.planpath=self.home/'plan.json';self.planpath.write_bytes(r.encoded(fixture_plan))
+        for name,val in [('JOURNAL_SHA',r.digest(self.original_journal)),('DB_SHA',r.digest(b'fixture')),('PINS',pins),('PLAN_SHA',r.digest(self.planpath.read_bytes()))]:self.stack.enter_context(mock.patch.object(r,name,val))
+        self.stack.enter_context(mock.patch.object(r.pathlib.Path,'home',return_value=self.home));self.stack.enter_context(mock.patch.object(r.pwd,'getpwuid',return_value=types.SimpleNamespace(pw_name='anytoour')))
+        self.stack.enter_context(mock.patch.object(r,'now',return_value=current));self.stack.enter_context(mock.patch.object(r,'native_deadline',return_value=current+dt.timedelta(minutes=10)))
+        self.stack.enter_context(mock.patch.object(r,'read_db',side_effect=lambda price,pkg,config,day,deadline:copy.deepcopy(self.actual[day])))
+        self.stack.enter_context(mock.patch.object(r,'apply_one',side_effect=self.fake_apply))
+    def fake_apply(self,price,transfer,pkg,config,m,deadline,before_apply,locks):
+        before_apply();self.applies.append(m['date']);self.actual[m['date']]=price.snapshot_identity(m)
+        if self.fail_after_commit:raise r.Stop('simulated_lost_receipt')
+    def command(self, maxdates=4, finalize=False):
+        args=['reconcile','--plan',str(self.planpath),'--approved-plan-sha',r.PLAN_SHA,'--deadline','2026-12-30T06:10:00Z','--max-dates',str(maxdates)]
+        if finalize: args.append('--finalize')
+        with mock.patch.object(sys,'argv',args),mock.patch('builtins.print'):
+            r.main()
+    def test_interruption_after_commit_is_acked_not_replayed(self):
+        self.command();self.command();self.command(maxdates=2);self.assertEqual(len(self.applies),0)
+        self.fail_after_commit=True
+        with self.assertRaises(r.Stop):self.command(maxdates=1)
+        self.assertEqual(self.applies,['2026-12-10']);self.assertEqual(self.journal.read_bytes(),self.original_journal);self.assertEqual(self.marker.read_bytes(),self.original_marker)
+        self.fail_after_commit=False;self.command(maxdates=1);self.assertEqual(self.applies,['2026-12-10'])
+        state=json.loads((self.root/r.STATE_NAME).read_text());self.assertIsNone(state['intent']);self.assertIn('2026-12-10',state['receipts'])
+    def test_whole_fake_recovery_and_finalization(self):
+        while not (self.root/r.STATE_NAME).exists() or len(json.loads((self.root/r.STATE_NAME).read_text())['receipts'])<31:self.command()
+        self.assertEqual(len(self.applies),20);self.assertEqual(set(self.applies),{d['date'] for d in DAYS if d['action']!='adopt'})
+        self.assertEqual(self.marker.read_bytes(),self.original_marker);self.assertEqual(self.journal.read_bytes(),self.original_journal)
+        self.command(finalize=True);self.assertFalse(self.marker.exists());self.assertEqual((self.root/r.MARKER_ARCHIVE).read_bytes(),self.original_marker)
+        self.assertEqual((self.root/r.OLD_JOURNAL_NAME).read_bytes(),self.original_journal);self.assertEqual(len(json.loads(self.journal.read_text())['dates']),31)
+    def test_finalization_refuses_changed_database(self):
+        self.actual={d['date']:copy.deepcopy(d['candidate']) for d in DAYS}
+        for _ in range(8):self.command()
+        self.actual['2026-12-10']=copy.deepcopy(BY['2026-12-10']['before'])
+        with self.assertRaises(r.Stop):self.command(finalize=True)
+        self.assertEqual(self.marker.read_bytes(),self.original_marker);self.assertEqual(self.journal.read_bytes(),self.original_journal)
 
 if __name__=='__main__':unittest.main()
