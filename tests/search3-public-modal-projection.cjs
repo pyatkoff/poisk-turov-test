@@ -1,6 +1,7 @@
 'use strict';
 // Run against a compiled, isolated v2 tree. No browser, supplier or external IO.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {fixedModalState}=require('../scripts/build/search3-js/result-views.cjs');
 const {modalForm}=require('../scripts/build/search3-js/live-views.cjs');
 const source=path.resolve(__dirname,'../v2/visual-search');
 const read=file=>fs.readFileSync(file,'utf8');
@@ -12,6 +13,14 @@ const code=read(path.join(source,'app.js'));
 assert.throws(()=>modalForm(code.replace(selector,'#other')),/boundary/);
 assert.throws(()=>modalForm(code.replace('function openInlineSearchPicker(','function renamed(')),/boundary/);
 assert.throws(()=>modalForm(code.replace('function closeInlineSearchPicker(','function renamed(')),/boundary/);
+
+const modal=modalForm(code);
+const folded=fixedModalState(modal);
+assert(folded.includes("if((void 0)==='guests'"),'fold the inactive inline reader');
+assert.throws(()=>fixedModalState(code),/modal form guard/);
+assert.throws(()=>fixedModalState(modal.replace('let inlineSearchPicker=null;', 'let inlineSearchPicker={};')),/unreviewed picker/);
+assert.throws(()=>fixedModalState(modal.replace('let inlineSearchPicker=null;', 'let inlineSearchPicker=null;inlineSearchPicker={};')),/unreviewed picker/);
+assert.throws(()=>fixedModalState(modal.replace('if(!nextSearchForm)return;', 'if(true)return;')),/inline writer/);
 
 // The generated branch must reject migration markup rather than silently
 // presenting a modal on a form whose owner expects the inline controls.
@@ -29,7 +38,7 @@ const app=name=>read(path.join(assets,name));
 const full=app('app.js'),initial=app('public-app-v1.js'),contact=app('tour-view-v2.js');
 const inline=['data-inline-child-age','inline-adults','search-form-next'];
 for(const name of inline)assert(full.includes(name),'full preview keeps '+name);
-for(const file of ['public-app-v1.js','home-form-v1.js','search-form-v1.js']){
+for(const file of ['entry-app-v1.js','public-app-v1.js','home-form-v1.js','search-form-v1.js']){
  const code=app(file);
  for(const name of inline)assert(!code.includes(name),file+' still includes '+name);
  for(const name of [selector,'Search3 LIVE form mismatch','apply-guests','apply-budget'])
