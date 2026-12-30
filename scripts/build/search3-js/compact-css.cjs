@@ -37,13 +37,13 @@ function printCSS(code) {
 const excludedHomeIds = new Set([
   'filter-panel', 'filters', 'filter-preview-count', 'filter-detail-back',
   'drawer-context', 'drawer-recovery', 'drawer-selected', 'active-filters',
-  'price-calendar', 'cards', 'compact-search', 'offer-meal-choices',
+  'price-calendar', 'cards', 'mobile-count', 'compact-search', 'offer-meal-choices',
   'messenger-methods', 'messenger-phone', 'messenger-status', 'prototype-lead-form',
   'recording-file', 'recording-status', 'search-more', 'hotel-query', 'result-calendar-compact-note',
   'hotel-detail-price-status', 'flight-price-change', 'flight-selected-summary'
 ]);
 const excludedHomeClasses = new Set([
-  'results-section', 'results-heading', 'results-layout', 'results-main', 'results-toolbar',
+  'results-section', 'results-heading', 'results-layout', 'results-main', 'results-toolbar', 'cards',
   'results-pristine', 'results-pristine-active', 'sort-label', 'search-collapsed',
   'search-status', 'search-status-actions', 'search-status-compact', 'search-status-top',
   'applied-search', 'applied-main', 'applied-route', 'applied-trip', 'applied-destination-name',
@@ -96,9 +96,11 @@ const excludedHomeClasses = new Set([
   'preview-disclosure', 'search-demo-label'
 ]);
 
-// Only these adjacent siblings are known to share a results-only
-// ancestor. Keep any selector that may reach a separate form component.
-const resultSiblings = new Set([
+// Match complex selectors as a whole. Siblings may target a different
+// component and a mixed :is() list can include an active form field.
+const excludedHomeSelectors = new Set([
+  ':is(#result-calendar-compact-note,#result-calendar-compact-day)',
+  '#search-form.search-form-next .inline-search-fields:not(:empty)+.inline-search-fields:not(:empty)',
   '.best-tour-meta span+span:before',
   '.search-status-compact p+.search-status-actions',
   '.starting-price>.starting-from+strong'
@@ -112,8 +114,9 @@ function compactHomeCSS(code) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
-    if (nodes.some(n => n.type === 'Combinator' && ![' ', '>'].includes(n.name)))
-      return resultSiblings.has(css.generate(selector));
+    if (nodes.some(n => n.type === 'Combinator' && ![' ', '>'].includes(n.name))
+        || (nodes.length === 1 && nodes[0].type === 'PseudoClassSelector' && nodes[0].name === 'is'))
+      return excludedHomeSelectors.has(css.generate(selector));
     // The initial extract sees the disclosure closed. Its open-state icon
     // must still change when the visitor expands it on the empty search.
     const open = nodes.some(n => n.type === 'AttributeSelector' && n.name.name === 'open');

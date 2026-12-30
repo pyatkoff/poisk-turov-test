@@ -287,14 +287,18 @@ async function disabledSourceAPI(file){
  assert.deepEqual(run(await compile(setter)),run(setter),'__proto__ must remain a prototype setter');
  const app=manifest.files.find(file=>file.target==='visual-search/app.js');
  assert(app.private_function_bindings.length>200,'actual eligible private app declarations recorded');
- const additional=['tour-controller-v4.js','prototype-search/data.js','search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js'];
+ const additional=['tour-controller-v4.js','prototype-search/data.js','search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js',
+ 'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js'];
  for(const file of manifest.files)if(file!==app){
   if(additional.includes(file.target))assert(file.private_function_bindings.length>0,'bounded derived asset records eligible declarations');
   else assert.deepEqual(file.private_function_bindings,[],'assets outside the allowlist retain function names');
  }
  // Observe actual namespace APIs and request/payload/presentation behavior in
  // fresh VMs, without instrumenting or modifying any readable runtime source.
- const apiNames={'tour-controller-v4.js':'V2TourController','prototype-search/data.js':'AnyTourPrototypeData',
+ const apiNames={'prototype-search/calendar-exact-hotel-v1.js':'AnyTourPrototypeData',
+  'prototype-search/source-receipt-v1.js':'AnyTourPrototypeData','visual-search/public-bootstrap-v1.js':'AnyTourPublicBootstrapV1',
+  'visual-search/public-url-v1.js':'AnyTourPublicSearchURLV1','tour-controller-v4.js':'V2TourController','prototype-search/data.js':'AnyTourPrototypeData',
   'search3-local-db-provider-v1.js':'AnyTourLocalDbProviderV1','visual-search/local-db-parser.js':'AnyTourLocalDbProviderV1','visual-search/flight-picker-v18.js':'AnyTourFlightPickerV18'};
  function observeAsset(code,target){
   const events=[],http=[],location={protocol:'https:',hostname:'anytoour.ru',pathname:'/_preview/search3-next-candidate/visual-search/',origin:'https://anytoour.ru',href:'https://anytoour.ru/_preview/search3-next-candidate/visual-search/',search:''};
@@ -302,6 +306,15 @@ async function disabledSourceAPI(file){
   const document={cookie:'',addEventListener:type=>events.push('document:'+type),querySelector:()=>null};
   const window={location,V2_CONFIG:{},V2Runtime:{state:{searchId:17},api:rejectHTTP},fetch:rejectHTTP,
    Search3CanonicalProfilesV1:{create:()=>({})},V2LeadSearchContext:{enrichPayload:payload=>payload},addEventListener:type=>events.push('window:'+type)};
+  const host={dataset:{}};
+  if(apiNames[target]==='AnyTourPrototypeData'&&target!=='prototype-search/data.js'){
+   document.getElementById=id=>id==='results'?host:null;
+   window.AnyTourLocalDbProviderV1={parse:rejectHTTP};
+   window.AnyTourPrototypeData=Object.freeze({
+    search(query,emit){emit({type:'results',hotels:[{id:7,legacyIds:['12','12','-1']}]});emit({type:'complete',sources:{tourvisor:{status:'complete',hotels:1,offers:2}}});return query;},
+    calendarPrices:()=>17,resumeCached(){},params:rejectHTTP,sameScope:rejectHTTP,project:rejectHTTP
+   });
+  }
   vm.runInNewContext(code,{window,document,location,URL,URLSearchParams,AbortController,structuredClone,setTimeout,clearTimeout,fetch:rejectHTTP},{filename:target});
   const api=window[apiNames[target]];assert(api,target+' exposes the existing namespace');
   const descriptors=Reflect.ownKeys(api).map(key=>{const d=Object.getOwnPropertyDescriptor(api,key),v=api[key];return {key,enumerable:d.enumerable,configurable:d.configurable,writable:d.writable,
@@ -315,10 +328,28 @@ async function disabledSourceAPI(file){
     amounts:[null,'',0,-1,133500.5,'133500.5',{value:'7.5'},Infinity].map(value=>api.amount(value)),
     dates:['13.10.2026','2026-10-13','invalid'].map(value=>api.date(value)),meals:['AI','UAI','BB','RO','Код от поставщика'].map(value=>api.meal(value)),
     fuel:[api.fuel({fuelCharge:0}),api.fuel({fuelCharge:20},{fuelCharge:0}),api.fuel({}),api.fuel({fuelCharge:{value:'20.5'}})]};
+  }else if(target==='prototype-search/calendar-exact-hotel-v1.js'){
+   assert.equal(api.__calendarExactHotelV1,true);
+   const updates=[];
+   api.calendarPrices({},null,null,null,{hotelId:1},snapshot=>updates.push(snapshot));
+   assert.deepEqual(updates,[{hotels:[],observations:[],partial:true}]);
+   behavior={updates,ordinary:api.calendarPrices({})};
+  }else if(target==='prototype-search/source-receipt-v1.js'){
+   assert.equal(api.__searchReceiptV1,true);
+   const packets=[],query=api.search('fixture',event=>packets.push(event));
+   const receipt=JSON.parse(host.dataset.searchReceipt);
+   assert.equal(receipt.phase,'complete');
+   behavior={packets,query,receipt};
   }else if(target==='tour-controller-v4.js'){
    const session=api.createLeadSession({tour:{id:'fixture',price:120000,adults:2,nights:7,date:'2026-10-13',hotel:{name:'Вымышленный отель'}},searchId:17,search:{},flight:null});
    const values=new Map([['name','Тест'],['phone','+7 000 000-00-00'],['comment','Проверка'],['consent','1']]);
    behavior={payload:session.payload({get:key=>values.get(key)}),frozen:Object.isFrozen(session)};
+  }else if(target==='visual-search/public-url-v1.js'){
+   behavior=['','origin=Moscow&country=4','country=4&date_from=2027-03-03','from=1&scenario=live','unknown=1']
+    .map(query=>api.inspect(query));
+  }else if(target==='visual-search/public-bootstrap-v1.js'){
+   behavior={selected:api.selected,started:api.started,navigating:api.navigating,run:api.takeRun()};
+   api.cancelPreview();
   }else if(target.includes('local-db'))behavior={outsideLocal:api.localCandidate(),endpoint:api.endpoint(),invalid:[api.parse(null),api.parse({}),api.offerTour({},'1')]};
   else behavior={summary:api.selectionSummary({variants:[]},null),allowances:[0,20,null].map(baggage=>api.allowanceValue({baggage},'baggage'))};
   assert.equal(http.length,0,'no supplier/lead HTTP while inspecting public APIs');

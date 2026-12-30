@@ -166,7 +166,9 @@ function stylesheetInventory(root){
 }
 // A bounded artifact allowlist, never a source/API edit. Other assets keep names.
 const privateBindingAssets=new Set(['visual-search/app.js','tour-controller-v4.js','prototype-search/data.js',
- 'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js']);
+ 'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js',
+ 'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js']);
 // The full 132/1000-flight oracle extracts the real normalizer from served code.
 // Its entry/boundary declarations are observed instrumentation, not private names.
 const observedBindings={'prototype-search/data.js':['andromedaPoint','normalizeAndromedaQuote']};
@@ -184,6 +186,21 @@ function formLoaderHints(code){
  if(returned.type!=='ReturnStatement'||returned.argument?.type!=='ArrowFunctionExpression')return [];
  const prefix=code.slice(factory.start,returned.argument.start);
  return prefix==='function createPresentationLoader(owner,source,errors,async=false){\n let load=null;\n return '?[name]:[];
+}
+// The landing form hydrates only #search-form and #modal. These eight
+// paths belong to other views. Keep the complete table if the controller,
+// the markup or the set of icons injected by PHP changes.
+function homeIcons(code,html,php){
+ const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
+ if(hash(code)!=='6a5dcc9e0df171a09ee419e16c61b716722174a0a61ff139bbdce6c1a2bcb3cb'
+    ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
+    ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
+ const start=code.indexOf('{',code.indexOf('const paths ='));
+ const table=require('acorn').parseExpressionAt(code,start,{ecmaVersion:2022});
+ const omit=new Set(['sort','info','suitcase','heart','sliders','shield','waves','food']);
+ const keep=table.properties.filter(p=>!omit.has(p.key.name));
+ assert.equal(keep.length+omit.size,table.properties.length);
+ return code.slice(0,start)+'{'+keep.map(p=>code.slice(p.start,p.end)).join(',')+'}'+code.slice(table.end);
 }
 // A clean LIVE home can only navigate to results. Specialize that single
 // constant in the same closure, then let Terser discard unreachable owners.
@@ -386,7 +403,8 @@ async function publicData(code,hashes,privateNames=[]){
  return {code:'/* Search3 selecteddata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n',split};
 }
 
-const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js']);
+const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js',
+ 'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js']);
 // The public route reads LOCAL through the data adapter. Only the isolated
 // /_preview/search3-local-candidate/ lifecycle uses the reset listener and
 // its private HTTP scope checks. Keep every exported method and its original
@@ -422,7 +440,9 @@ async function build(root,{publicLive=false}={}){
   if(relative==='visual-search/app.js'){
    appSource=source;
    const {initialFormWork,formHandoff}=require('./result-views.cjs');
-   const landing=initialFormWork(formHandoff(source),true);
+   const landing=homeIcons(initialFormWork(formHandoff(source),true),
+    fs.readFileSync(path.join(root,'visual-search/index.html'),'utf8'),
+    fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'));
    const variant=await homeForm(landing,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
    const gzip=zlib.gzipSync(variant,{level:9}).length;
    assert(gzip<zlib.gzipSync(code,{level:9}).length*0.65,'home must save at least 35%');
@@ -542,5 +562,5 @@ async function build(root,{publicLive=false}={}){
  const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectedAPI};
+module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,homeIcons,projectedAPI};
 if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});
