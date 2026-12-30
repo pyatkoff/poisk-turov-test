@@ -881,8 +881,18 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             // Parallelise the default city and country reads, just like home.
             // A combined snapshot or a link with parameters needs no hint.
             if ($emptyEntry && !$combined) {
-                $html = v2_visual_search_replace($html, '<style data-search3-initial>',
-                    v2_visual_search_default_countries_hint() . '<style data-search3-initial>');
+                // These deferred scripts follow the inline sheets and the entire
+                // form. Start their transfers in parallel on desktop, after
+                // the critical hints. Reuse only URLs in this exact graph.
+                $hints = v2_visual_search_default_countries_hint();
+                preg_match_all('~<script src="(/(?:search3-canonical-profiles|search3-local-db-provider'
+                    . '|prototype-search/search-lifecycle|visual-search/public-url|visual-search/public-bootstrap)'
+                    . '-v1\.js\?v=[a-f0-9]{12})" defer></script>~', $html, $deferred);
+                foreach (array_unique($deferred[1]) as $url) {
+                    $hints .= '<link rel="preload" as="script" href="' . $url
+                        . '" fetchpriority="low" media="(min-width: 761px)">';
+                }
+                $html = v2_visual_search_replace($html, '<style data-search3-initial>', $hints . '<style data-search3-initial>');
             }
         } elseif ($critical && ($standalone || $progressive)) {
             foreach (['styles.css' => 'home-form-v1.css', 'mobile-controls-v1.css' => 'home-mobile-v1.css'] as $name => $form) {
