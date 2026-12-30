@@ -167,7 +167,8 @@ function stylesheetInventory(root){
 // A bounded artifact allowlist, never a source/API edit. Other assets keep names.
 const privateBindingAssets=new Set(['visual-search/app.js','tour-controller-v4.js','prototype-search/data.js',
  'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
- 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js']);
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js',
+ 'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js']);
 // The full 132/1000-flight oracle extracts the real normalizer from served code.
 // Its entry/boundary declarations are observed instrumentation, not private names.
 const observedBindings={'prototype-search/data.js':['andromedaPoint','normalizeAndromedaQuote']};
@@ -402,7 +403,8 @@ async function publicData(code,hashes,privateNames=[]){
  return {code:'/* Search3 selecteddata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n',split};
 }
 
-const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js']);
+const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js',
+ 'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js']);
 // The public route reads LOCAL through the data adapter. Only the isolated
 // /_preview/search3-local-candidate/ lifecycle uses the reset listener and
 // its private HTTP scope checks. Keep every exported method and its original

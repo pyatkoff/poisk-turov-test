@@ -246,6 +246,43 @@
   else enable();
  }
  if(cfg.search3PublicEntry==='live'&&live?.live===true){
+  // Fetch the optional display map on intent only. Existing API hints win.
+  if(script?.dataset?.search3Covers==='hotel-covers-397995576ef5.json'){
+   const form=root.document.getElementById('search-form');
+   // The app removes a failed srcset. Defer only the fallback of a picker
+   // row that may already be closing, never a result cover or gallery.
+   root.document.addEventListener('error',event=>{
+    const img=event.target;
+    if(!img.matches?.('.destination-hotel-image[srcset^="/hotel-media-v1/"][src]'))return;
+    const url=img.src;
+    img.removeAttribute('src');
+    live.catalog.photoSets?.delete(url);
+    root.setTimeout(()=>{
+     if(img.isConnected&&img.closest('dialog[open]')&&!img.srcset&&!img.hasAttribute('src')){
+      img.fetchPriority='low';img.src=url;
+     }
+    },750);
+   },true);
+   const load=()=>{
+    form?.removeEventListener('click',pick,true);
+    form?.removeEventListener('submit',load,true);
+    root.fetch('/visual-search/hotel-covers-397995576ef5.json',{credentials:'omit',cache:'force-cache'})
+     .then(r=>r.ok?r.json():null).then(map=>{
+      if(!map)return;
+      const sets=live.catalog.photoSets??=new Map();
+      for(const path in map){
+       const url='https://static.tourvisor.ru/hotel_pics/verybig/'+path+'.jpg';
+       if(!sets.has(url))sets.set(url,map[path]);
+      }
+     }).catch(()=>{});
+   };
+   function pick(event){if(event.target.closest?.('[data-action="destination"]'))load();}
+   if(!home&&new URLSearchParams(root.location.search).get('searched')==='1')load();
+   else{
+    form?.addEventListener('click',pick,true);
+    if(!home)form?.addEventListener('submit',load,true);
+   }
+  }
   const query=root.location.search,origin=live.initialSearch.origin;
   const pending=loadCatalog(live,query,origin,true);
   initial={query,origin,pending};

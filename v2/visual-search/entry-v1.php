@@ -472,7 +472,9 @@ function v2_visual_search_first_paint(string $html, array &$versions = []): stri
         && (str_contains($scripts[3], 'src="/visual-search/app.js?v=')
             || str_contains($scripts[3], 'src="/visual-search/public-app-v1.js?v='))) {
         $hint = '<link rel="preload" as="script" href="' . $scripts[2] . '" fetchpriority="high">';
-        $html = str_replace($scripts[0], $hint, $html);
+        $html = str_replace($scripts[0], '', $html);
+        // Config starts the independent meal read. Discover it before the two large controllers.
+        $html = str_replace('<title>', $hint . '<title>', $html);
         $links = str_replace(' defer></script>', '></script>', $scripts[1]) . $scripts[3] . $links;
     }
     return str_replace('</body>', $links . '</body>', $html);
@@ -843,6 +845,12 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 if (v2_visual_search_live_app($versions)) {
                     $attributes .= ' data-search3-result-app="' . v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions) . '"';
                 }
+            }
+            // The public catalogue and application can be rolled back separately.
+            if ($src === './public-bootstrap-v1.js' && $mode === 'public-live'
+                && ($config['publicBase'] ?? null) === '/poisk-turov/'
+                && is_file(__DIR__ . '/hotel-covers-397995576ef5.json') && !is_link(__DIR__ . '/hotel-covers-397995576ef5.json')) {
+                $attributes .= ' data-search3-covers="hotel-covers-397995576ef5.json"';
             }
             if ($src === './public-bootstrap-v1.js' && $handoffAssets) {
                 $attributes .= ' data-search3-handoff-prefetch="' . htmlspecialchars(implode(' ', $handoffAssets), ENT_QUOTES, 'UTF-8') . '"';

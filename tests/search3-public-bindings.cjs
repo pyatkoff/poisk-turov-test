@@ -1182,4 +1182,30 @@ async function analyticsRegressions(){
  const review=box(config('review'));review.load('analytics-v4.js');review.load('visual-search/public-analytics-v1.js');review.context.AnyTourPublicAnalyticsV1.hotel({legacyIds:[777]});assert.equal(review.context.dataLayer.length,0);
  console.log('PASS public analytics: actual lifecycle + unchanged analytics owner, original/namespaced identities, receipt price unchanged, no canonical reset/duplicate run/false lead conversion; zero transport');
 }
-(async()=>{await earlyCatalogRegressions();await homeCatalogRegressions();await publicURLRegressions();await homeRecovery();await departureDestinationRetention();await liveAppRegressions();await reviewRegressions();await contactReviewRegressions();await analyticsRegressions();})().catch(error=>{console.error(error);process.exitCode=1;});
+async function hotelCoverHints(){
+ const full='https://static.tourvisor.ru/hotel_pics/verybig/2/pic.jpg';
+ for(const key of ['', '../wrong.json', 'hotel-covers-397995576ef5.json']){
+  const h=box(),w=h.context,d=w.document,events={},sets=new Map([[full,'a'.repeat(32)]]);
+  const form={addEventListener:(event,fn)=>events[event]=fn,removeEventListener:event=>delete events[event]};
+  d.getElementById=id=>id==='search-form'?form:null;
+  d.currentScript.dataset.search3Covers=key;
+  w.AnyTourPrototypeData={live:true,catalog:{photoSets:sets},initialSearch:{origin:'Москва'}};
+  const calls=[];
+  w.fetch=async(url,opt)=>{
+   calls.push([url,opt.credentials]);
+   return {ok:true,json:async()=>({'2/pic':'b'.repeat(32),'2/thumb':'c'.repeat(32)})};
+  };
+  h.load('visual-search/public-bootstrap-v1.js');
+  assert.equal(calls.length,0);
+  events.click?.({target:{closest:()=>false}});
+  assert.equal(calls.length,0);
+  events.click?.({target:{closest:()=>true}});
+  events.submit?.();
+  await new Promise(resolve=>setImmediate(resolve));
+  if(!key.startsWith('hotel-covers-')){assert.equal(calls.length,0);continue;}
+  assert.deepEqual(calls,[[ '/visual-search/'+key,'omit']]);
+  assert.equal(sets.get(full),'a'.repeat(32));
+  assert.equal(sets.get(full.replace('pic.jpg','thumb.jpg')),'c'.repeat(32));
+ }
+}
+(async()=>{await hotelCoverHints();await earlyCatalogRegressions();await homeCatalogRegressions();await publicURLRegressions();await homeRecovery();await departureDestinationRetention();await liveAppRegressions();await reviewRegressions();await contactReviewRegressions();await analyticsRegressions();})().catch(error=>{console.error(error);process.exitCode=1;});
