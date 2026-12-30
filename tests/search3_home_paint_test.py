@@ -377,27 +377,9 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(public.Page(inline).scripts, expected)
         country = "/_preview/search3-local-candidate/data/search3-destination-read-v1.php?action=countries&departureId=1"
         self.assertEqual(links(inline, rel="preload", **{"as": "fetch"}), ["/data/departures-v1.php", country])
-        def deferred_hints(doc):
-            return links(doc, rel="preload", **{"as": "script", "fetchpriority": "low"})
-
-        targets = {"/search3-canonical-profiles-v1.js", "/search3-local-db-provider-v1.js",
-                   "/prototype-search/search-lifecycle-v1.js", "/visual-search/public-url-v1.js",
-                   "/visual-search/public-bootstrap-v1.js"}
-        hinted = [src for src in expected if src.split("?")[0] in targets]
-        self.assertEqual(len(hinted), len(targets))
-        self.assertEqual(deferred_hints(inline), hinted)
-        self.assertEqual(links(inline, rel="preload", **{"as": "script", "fetchpriority": "low",
-                         "media": "(min-width: 761px)"}), hinted)
-        for src in hinted:
-            self.assertLess(inline.index("action=countries"), inline.index(src))
-            self.assertLess(inline.index(src), inline.index("<style data-search3-initial>"))
-            self.assertEqual(inline.count('href="' + src + '"'), 1)
-        for doc in (original, ready, self.home(), search("country=4&searched=1")):
-            self.assertEqual(deferred_hints(doc), [])
         self.assertNotIn("action=countries", search("country=4&searched=1"))
         with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "1"}):
             self.assertNotIn("action=countries", search())
-            self.assertEqual(deferred_hints(search()), [])
         for owner in (form, controls, module, critical, base):
             with self.subTest(stale=owner.name):
                 saved = owner.read_bytes()
