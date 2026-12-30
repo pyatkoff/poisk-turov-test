@@ -88,5 +88,33 @@ try{
  const [fallback]=render(second);
  assert.equal(fallback.getAttribute('src'),second);
  assert.equal(fallback.getAttribute('loading'),'lazy');
+ // Empty public forms wait for a visible row even for indexed covers.
+ // The result controller above still owns its native image behaviour.
+ const compiler=fs.readFileSync(require.resolve('../scripts/build/search3-js/result-views.cjs'),'utf8');
+ const mount=compiler.slice(compiler.indexOf(' function mount('),compiler.indexOf(' function load(){return prepare()'));
+ for(const home of [true,false]){
+  const projected=require('../scripts/build/search3-js/result-views.cjs').initialFormWork(source+'\n'+mount,home);
+  const a=projected.indexOf('function destinationHotelEntries('),b=projected.indexOf('function renderMoreDestinationHotels(',a);
+  assert(a>=0&&b>a);
+  vm.runInNewContext(projected.slice(a,b),ctx);
+  ctx.IntersectionObserver=IntersectionObserver;
+  const [discarded]=render(original);
+  intersect(true,discarded);
+  const [visible,below,raw]=render(original,original,second);
+  advance(0);pending(discarded);assert(!discarded.srcset);
+  intersect(true,visible,raw);advance(0);
+  assert.equal(visible.getAttribute('src'),original);
+  assert.equal(visible.srcset,preview.srcset);
+  assert(!observed.has(visible));pending(below);assert(!below.srcset);
+  advance(749);pending(raw);
+  advance(1);assert.equal(raw.getAttribute('src'),second);
+  intersect(true,below);intersect(false,below);advance(0);pending(below);
+  intersect(true,below);advance(0);assert.equal(below.srcset,preview.srcset);
+  assert.equal(observed.size,0);
+  ctx.IntersectionObserver=undefined;
+  const [native]=render(original);
+  assert.equal(native.srcset,preview.srcset);
+  assert.equal(native.getAttribute('src'),original);
+ }
  console.log('PASS destination JPEG deferral, typing, scroll, close, indexed WebP and native fallback');
 }finally{dom.window.close();}

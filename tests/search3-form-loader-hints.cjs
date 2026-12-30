@@ -31,6 +31,35 @@ const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs
   assert.deepEqual(writes,[[first,'x'],['#search-form [data-icon]','x']]);
  }
 }
+// The landing route can open another picker over a destination or guest
+// picker. Its Back button must retain the original form snapshot and focus.
+{
+ const app=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
+ const home=initialFormWork(app,true);
+ assert.throws(()=>initialFormWork(app.replace('if(committed===false||!homeFormOnly)','if(!committed)'),true));
+ assert.throws(()=>initialFormWork(app.replace('if(started)focusSubmittedResults();','focusSubmittedResults();'),true));
+ function snapshot(source,modalType){
+  const back={setAttribute(name,value){this[name]=value}},body={
+   innerHTML:'<button>Выбрать</button>',scrollTop:64,contains:()=>true,getBoundingClientRect:()=>({top:20})
+  };
+  const trigger={getBoundingClientRect:()=>({top:58})},footer={innerHTML:'Готово',hidden:false};
+  const nodes={'#modal':{className:'form-picker'},'#modal-body':body,'#modal-title':{textContent:'Выбор'},
+   '#modal-kicker':{textContent:''},'#modal-footer':footer,'#modal-back':back,'#modal-back-label':{}};
+  const ctx={modalType,modalHistory:[],gallery:{},selectedOffer:null,document:{activeElement:trigger},
+   actionTrigger:trigger,$:key=>nodes[key],uiRoute:()=>({type:modalType,query:'Rixos'}),
+   focusReference:element=>{assert.equal(element,trigger);return {top:30};},
+   restoreFocus:focus=>assert.equal(focus.top,30),syncDestinationViewport(){}};
+  vm.runInNewContext(source.slice(source.indexOf('function updateModalBack('),source.indexOf('function showModal(')),ctx);
+  const step=ctx.captureModalStep(nodes['#modal']);
+  ctx.modalHistory.push(step);ctx.updateModalBack();
+  assert.equal(back['aria-label'],'Назад');assert.equal(back.title,'Назад: Выбор');
+  ctx.modalHistory.pop();body.scrollTop=0;footer.hidden=true;
+  ctx.restoreModalStepSnapshot(step);ctx.restoreModalStepFocus(step);
+  assert.equal(body.scrollTop,72);assert.equal(footer.hidden,false);assert.equal(back.hidden,true);
+  return JSON.parse(JSON.stringify(step));
+ }
+ for(const type of ['destination','guests'])assert.deepEqual(snapshot(home,type),snapshot(app,type));
+}
 const expectedIcons=new Map();
 // Keep literal picker icons as well as each icon dynamically read from
 // a form or a dialog. Other controllers must retain the complete table.
@@ -73,6 +102,34 @@ const expectedIcons=new Map();
  observed([{boundingClientRect:{bottom:114}}]);assert.equal(reads,0);assert.equal(scheduled,0);
  observed([{boundingClientRect:{bottom:88}}]);assert.equal(scheduled,1);
 }
+// The public entry and the home page use the same search-as-you-type
+// projection. Time spent rendering the pending state counts as typing time.
+{
+ const app=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
+ const compiler=fs.readFileSync(path.resolve(__dirname,'../scripts/build/search3-js/result-views.cjs'),'utf8');
+ const mount=compiler.slice(compiler.indexOf(' function mount('),compiler.indexOf(' function load(){return prepare()'));
+ for(const home of [true,false]){
+  const source=initialFormWork(app+'\n'+mount,home);
+  const input={value:''},timers=new Map(),paint=[],history=[];
+  const ctx={AbortController,$:()=>input,destinationChoice:{country:'4'},catalogLoadGeneration:1,
+   countryNames:{4:'Турция'},destinationLookup:{},destinationCountryList:false,destinationRequest:null,
+   destinationTimer:null,destinationHotelPageSize:8,destinationHotels:new Map(),
+   homeDestinationWaitingForCatalogue:()=>false,renderDestination:()=>paint.push(timers.size),
+   clearTimeout(key){timers.delete(key)},setTimeout(fn,delay){timers.set(fn,delay);return fn}};
+  const slice=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i,a);return source.slice(i,j);};
+  vm.runInNewContext(slice('function cancelDestinationLookup(','function syncDestinationViewport(')+
+   slice('function lookupDestination(','function appliedDestination('),ctx);
+  for(const [text,ms] of [['R',null],['Ri',100],['Rix',100],['Rixo',100],['Rixos',60],['Rixos ',60],['Rixos B',60]]){
+   input.value=text;ctx.lookupDestination(100);
+   assert.deepEqual([...timers.values()],ms===null?[]:[ms]);history.push(ctx.destinationRequest);
+  }
+  assert.equal(history[4],history[5]);
+  assert(history[4].signal.aborted);
+  assert.deepEqual(paint,[0,1,1,1,1,1]);
+  input.value='Belek';ctx.lookupDestination(0);
+  assert.deepEqual([...timers.values()],[0]);
+ }
+}
 const controls=['openDates','openDeparture','openDestination','openGuests','openNights','openMeals','openBudget','commitSearchDraft'];
 const fixture=`(()=>{
  const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;
@@ -108,9 +165,15 @@ async function check(source,expected,pruned){
  for(const name of ['app','entry-app-v1','public-app-v1','home-form-v1','search-form-v1']){
   const code=fs.readFileSync(path.join(root,name+'.js'),'utf8');
   assert.equal(code.includes('applied-main'),name!=='home-form-v1',name+' applied results summary');
+  for(const marker of ['#messenger-return','afterSubmit','scheduleCompactSearch','К отелю','continue-hotel-offer','roomDisclosure'])
+   assert.equal(code.includes(marker),name!=='home-form-v1',name+' result-only control '+marker);
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
   if(name==='home-form-v1'){
+   const dialogs=[...code.matchAll(/\bshowModal\("([^"]+)"/g)].map(m=>m[1]);
+   assert.deepEqual([...new Set(dialogs)].sort(),['budget','child-age','dates','departure','destination','destination-replace','guests','meals','nights']);
+   assert(code.includes('--compact-search-clearance'),'initial compact bar reset');
+   assert(code.includes('pageshow'),'return from a search on the landing form');
    const icons=[...code.matchAll(/\bicon\("([a-z]+)"\)/g)].map(m=>m[1]);
    const dynamic=code.replace(/\bicon\("[a-z]+"\)/g,'').match(/\bicon\([^)]+\)/g);
    assert.equal(dynamic?.length,1);

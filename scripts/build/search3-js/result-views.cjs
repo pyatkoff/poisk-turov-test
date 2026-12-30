@@ -383,6 +383,24 @@ function initialFormWork(code,home=false){
   assert.equal(code.split(before).length,2,'review startup owner '+before);
   code=code.replace(before,()=>after);
  }
+ // The two empty-page controllers share this picker. Keep country and
+ // hotel identity checks, cancellation and the complete server response.
+ // Start the timer before painting "searching" so a slow frame counts
+ // towards the typing delay. Paste and explicit retries still run at once.
+ change("generation};renderDestination();\n const current=()=>{const parent=modalHistory.at(-1)",
+  "generation};\n const current=()=>{const parent=modalHistory.at(-1)");
+ change(" },delay);\n}\nfunction appliedDestination()",
+  " },delay===100&&q.length>=5?60:delay);renderDestination();\n}\nfunction appliedDestination()");
+ // Native lazy loading may request the whole picker, including rows
+ // below its scroll viewport. Reuse the existing visibility observer.
+ // Start visible WebP rows immediately after layout, retain the original
+ // JPEG stagger and fallback, and leave browsers without an observer alone.
+ change("const defer=!set&&", "const defer=(");
+ change(".test(url)&&typeof IntersectionObserver==='function';", ".test(url)||set)&&typeof IntersectionObserver==='function';");
+ change('class="destination-hotel-image"${set}', 'class="destination-hotel-image"${defer?"":set}');
+ change("img.photoTimer=setTimeout(()=>{", "const url=img.dataset.original,set=previewSet(url);img.photoTimer=setTimeout(()=>{");
+ change("if(img.isConnected&&img.closest('dialog[open]'))img.src=img.dataset.original;","if(img.isConnected&&img.closest('dialog[open]')){if(set)img.srcset=set;img.src=url;}");
+ change("},delay);\n    delay+=250;", "},set?0:delay);\n    if(!set)delay+=250;");
  // The mobile sheet hides all five field icons. Render them once when
  // widening the viewport. Keep the dialog controls immediately available.
  change("const hydrate = () => $$('[data-icon]')","const hydrate = selector => $$(selector)");
@@ -398,6 +416,25 @@ function initialFormWork(code,home=false){
  change('c.departures.map(x=>`<option value="${esc(data.text(x))}">${esc(data.text(x))}</option>`)',
   'c.departures.map(x=>{const name=esc(data.text(x));return `<option value="${name}">${name}</option>`})');
  if(home){
+  // The landing form navigates instead of starting local inventory. Its
+  // commit always returns false before the lifecycle can call afterSubmit.
+  // Keep the initial compact-bar reset and the pageshow handoff intact.
+  assert(code.includes('if(committed===false||!homeFormOnly)return committed;'));
+  change('  return false;\n },\n afterSubmit:started=>{if(started)focusSubmittedResults();}',
+   '  return false;\n }');
+  change(' if(deferCompact)scheduleCompactSearch();else updateCompactSearch();','');
+  change(` const returnSubmit=$('#messenger-return button[form="search-form"]');
+ if(returnSubmit)returnSubmit.disabled=$('.search-submit').disabled;`, '');
+  // The only history steps on this route are form pickers. Keep the
+  // snapshot, route, scroll and ordinary focus restoration for nested
+  // pickers. Room navigation and disclosure state belong to results.
+  change(`$('#modal-body').addEventListener('toggle',event=>{if(modalType==='hotel-details'&&event.target.matches('.room-overview,.hotel-room-more'))rememberUIRoute();},true);`, '');
+  change(` const labels={'hotel-details':'К отелю','all-offers':'К вариантам тура',offer:'К деталям тура',flights:'К перелётам',gallery:'К фотографиям',favorites:'В избранное','selected-tour':'К выбранному туру'};
+ const label=labels[previous?.type]||'Назад';`, " const label='Назад';");
+  change("const roomKey=modalType==='hotel-details'&&", "const roomKey=false&&");
+  change("const cards=modalType==='hotel-details'?body.querySelector('.hotel-room-cards'):null;", 'const cards=null;');
+  change("if(!['all-offers','hotel-details'].includes(previous.type))selectedOffer=previous.offer;", 'selectedOffer=previous.offer;');
+  change("if(previous.type==='hotel-details'&&active?.dataset?.action==='select-hotel-offer'&&modalBody.contains(active)){", 'if(false){');
   // Budget recovery belongs to results only. The landing picker returns
   // before generating this button and always navigates for inventory.
   assert(code.includes('if(homeFormOnly||!state.hasSearched||changed){preview.textContent='));
