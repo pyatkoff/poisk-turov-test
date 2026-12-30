@@ -95,6 +95,30 @@ rejected('dateFrom=2027-02-29&dateTo=2027-03-01','dates_invalid');rejected('date
 rejected('dateFrom=2027-06-01&dateTo=2027-06-02','dates_outside_next_window');
 rejected('daysFrom=9','nights_incomplete');rejected('daysFrom=9&daysTill=8','nights_invalid');rejected('daysFrom=1&daysTill=12','nights_invalid');
 for(const key of ['hotel','region','subregion','food','stars','onlyDirect'])rejected('country=1&'+key+'=1','unresolved_filters');
+const trip=landing+'&resortName=кемер&stars=4&food=7';
+const turkey=trip.replace('country=1','country=4');
+const kemer={country:'204',name:'Кемер',kind:'region',tourvisorIds:['22']};
+const withResort={...catalog,resortRows:[kemer]};
+rejected(turkey,'resort_catalog_required');
+assert.equal(convert(turkey,catalog).country,'204');
+rejected(trip,'resort_unmapped',withResort);
+for(const resortRows of [[],[kemer,{...kemer,kind:'subregion'}],[{...kemer,tourvisorIds:['22','23']}]]){
+ rejected(turkey,'resort_unmapped',{...catalog,resortRows});
+}
+for(const extra of ['&resortName=Белек','&country=1','&stars=5','&date_from=2026-12-26','&child_age[]=0'])
+ rejected(turkey+extra,'resort_link_invalid',withResort);
+rejected(turkey.replace('кемер','Кемер|Белек'),'resort_link_invalid',withResort);
+rejected(turkey.replace('food=7','food=2'),'unresolved_filters',withResort);
+rejected(turkey+'&region=22','unresolved_filters',withResort);
+rejected(turkey+'&resorts=Белек','next_namespace',withResort);
+rejected(turkey.replaceAll('2026-12','2027-10'),'dates_outside_next_window',withResort);
+for(const [stars,food,selected,meal] of [[4,7,'4|5','AI'],[1,999,null,null],[3,3,'3|4|5','BB'],[5,4,'5','HB'],[2,5,'2|3|4|5','FB']]){
+ const result=convert(turkey.replace('stars=4&food=7','stars='+stars+'&food='+food),withResort);
+ assert(result.ok&&result.autoSearch);
+ const p=new URLSearchParams(result.query);
+ assert.deepEqual(['country','resorts','stars','meals','ages','yclid'].map(k=>p.get(k)),['204','Кемер',selected,meal,'','audit-only']);
+ assert.deepEqual(actualRestore(result.query).search,{...expected,country:'204'});
+}
 rejected('origin=Москва&country=101&from=2026-12-20&to=2026-12-24','next_namespace');
 const legacy=oldHydration();
 for(const key of legacy.keys){const result=convert(new URLSearchParams([[key,'x']]),catalog);assert.notEqual(result.code,'unknown_parameters','actual old hydrate field is recognized: '+key);assert.notEqual(result.code,'next_namespace','shared legacy field is not reclassified as NEXT: '+key);}

@@ -91,8 +91,11 @@ function catalogBox(query,{home=false,mealPlans=false,live=false,emptyEntry=fals
    value=mealPlans?{ok:true,data:{source:'anytour-search-meal-v1',provider:request.provider,scopeKey:'global',available:true,revision:'a'.repeat(64),
     plans:[{id:7,code:'all-inclusive',nameRu:'Всё включено',nativeIds:[request.provider==='anex'?'AI':'7']}]}}:{ok:false};
   }else if(url.pathname==='/_preview/search3-local-candidate/data/search3-destination-read-v1.php'){
-   assert.equal(url.searchParams.get('action'),'countries');
-   value={ok:true,source:'anytour-destination-identities-v1',provider:'tourvisor',items:[{id:'501',name:'Египет',tourvisorIds:['1']}]};
+   const regions=url.searchParams.get('action')==='regions';
+   if(regions)assert.equal(url.searchParams.get('countryId'),'501');
+   else assert.equal(url.searchParams.get('action'),'countries');
+   value={ok:true,source:'anytour-destination-identities-v1',provider:'tourvisor',items:regions?
+    [{id:'905',kind:'region',parentId:'501',name:'Хургада',tourvisorIds:['42']}]:[{id:'501',name:'Египет',tourvisorIds:['1']}]};
   }else throw Error('Forbidden transport '+url.pathname);
   return {ok:true,json:async()=>value};
  };
@@ -642,6 +645,17 @@ async function earlyCatalogRegressions(){
    assert.equal(result.autoSearch,!home&&!!query);
   }
  }
+ const trip='from=33&country=1&dateFrom=2026-12-20&dateTo=2026-12-20&daysFrom=7&daysTill=7&count_people=2&child_count=2&child_age[]=0&child_age[]=8&stars=4&food=7&resortName=';
+ const resort=catalogBox(trip+'Хургада',{live:true,mealPlans:true});
+ const handoff=await prepare(resort.context),link=new URLSearchParams(handoff.query);
+ assert(handoff.autoSearch&&handoff.rewrite);
+ assert.deepEqual(['origin','country','resorts','ages','stars','meals','searched'].map(k=>link.get(k)),
+  ['Калининград','501','Хургада','0,8','4|5','AI','1']);
+ const d=resort.context.AnyTourPrototypeData;
+ const params=d.params({origin:link.get('origin'),country:link.get('country'),from:link.get('from'),to:link.get('to'),
+  minNights:7,maxNights:7,adults:2,ages:[0,8]},[],{resorts:[link.get('resorts')]});
+ assert.deepEqual(plain([params.countryId,params.regionIds,params.subregionIds]),['1',['42'],[]]);
+ await assert.rejects(prepare(catalogBox(trip+'Кемер',{live:true}).context),e=>e.reason==='resort_unmapped');
  const invalid=catalogBox('from=33&country=1&q=sea',{live:true});
  await settled();
  await assert.rejects(prepare(invalid.context),e=>e.reason==='mixed_namespace');
