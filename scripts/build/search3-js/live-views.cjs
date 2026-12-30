@@ -185,6 +185,18 @@ function viewController(version,url,count,connect){
  }
  return [warm,...Array.from({length:count},(_,i)=>(...args)=>invoke(i,args))];
 }
+// Only the checked LIVE controller reaches this projection. Before the
+// first submit it owns the same editable destination as the landing form.
+// Preserve the existing revalidation against the new city and the normal
+// reset when editing an already submitted search.
+function preserveDepartureDraft(source){
+ return replaceOnce(source,`async function loadCountries(origin){
+ const explicitDestination=homeFormOnly?draftDestination:null;
+ const previousDestination=homeFormOnly?currentDraftDestination():null;`,
+ `async function loadCountries(origin){
+ const explicitDestination=state.hasSearched?null:draftDestination;
+ const previousDestination=state.hasSearched?null:currentDraftDestination();`);
+}
 async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
@@ -216,8 +228,13 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  start=require('./room-warm.cjs').addRoomWarmup(start,replaceOnce);
  const guard='const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;';
  start=replaceOnce(start,guard,"if(!window.AnyTourPublicConfigV1?.valid||window.V2_CONFIG?.search3PublicEntry!=='live'||window.V2_CONFIG.search3ContactMode!=='messenger-only'||window.V2_CONFIG.search3FormOnly||data.live!==true||data.preview!==false||data.scenario!=='live')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
- const app='/* Search3 liveapp '+[...pins,hash(view)].join(' ')+' */\n'+await compact(start);
- const entry=await require('./result-views.cjs').splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight});
+ const header='/* Search3 liveapp '+[...pins,hash(view)].join(' ')+' */\n';
+ // Keep the result ABI tied to the controller before this edit-only projection.
+ // The real controller hash still guards the entry script in mixed releases.
+ const resultOwner=header+await compact(start);
+ start=preserveDepartureDraft(start);
+ const app=header+await compact(start);
+ const entry=await require('./result-views.cjs').splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
-module.exports={splitLive,partition,modalForm};
+module.exports={splitLive,partition,modalForm,preserveDepartureDraft};

@@ -375,7 +375,7 @@ function formHandoff(source){
  const ready=`emptyInitialForm&&!savedTourReturn&&!catalogLoadGeneration&&publicBootstrap?.selected&&$('#search-form[data-search3-early][aria-busy="false"]')`;
  return code.replace(boot,()=>boot.replace('updateSearchUI();','if(!('+ready+'))updateSearchUI();'));
 }
-async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
+async function splitResults({start,app,resultOwner=app,compact,partition,replaceOnce,hash,panel,flight}){
  start=viewportProjection(start);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
@@ -390,7 +390,7 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
  const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
  if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
- const version=hash(JSON.stringify([hash(app),hash(panel),hash(flight),bind,args,actions]));
+ const version=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
  const url="visualResource('result-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
