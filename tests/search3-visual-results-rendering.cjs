@@ -17,14 +17,21 @@ function section(source,first,last){const a=source.indexOf(first),b=source.index
 {
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="cards"></div>'),d=dom.window.document;
  const h={id:234,photos:['a.jpg','b.jpg','c.jpg','d.jpg']},state={photoIndexes:{}};
- const ctx={hotels:[h],state,generatedRootBindings:new WeakMap(),photoUrl:(hotel,index)=>hotel.photos[index],icon:()=>''};
- const api=vm.runInNewContext(section(app,'const loadedCardImages=','function paintResultCards(')+';({cover:recoveredCover,index:cardPhotoIndex,restore:restoreCardCovers,fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
+ const ctx={data:{catalog:{}},hotels:[h],state,generatedRootBindings:new WeakMap(),photoUrl:(hotel,index)=>hotel.photos[index],icon:()=>''};
+ const api=vm.runInNewContext(section(app,'function previewSet(','const photoUrl=')+section(app,'const loadedCardImages=','function paintResultCards(')+';({cover:recoveredCover,index:cardPhotoIndex,restore:restoreCardCovers,fail:failCardPhoto,ready:showCardPhoto,set:setCardPhotoIndex})',ctx);
  const mount=()=>{
   state.photoIndexes={};state.recoveredCovers=new Map();
   d.querySelector('#cards').innerHTML='<article class="hotel-card" id="hotel-234" data-hotel-id="234"><div class="hotel-photos"><div class="hotel-image-wrap"><span class="photo-missing-label"></span><img class="hotel-image" src="a.jpg"><span class="photo-index">1</span></div>'+h.photos.map(src=>'<button class="card-thumb"><img src="'+src+'"></button>').join('')+'</div></article>';
   return d.querySelector('.hotel-image');
  };
- let img=mount();Object.defineProperty(d.querySelectorAll('.card-thumb img')[2],'naturalWidth',{value:850});
+ let img=mount();
+ ctx.data.catalog.photoSets=new Map([['a.jpg','0'.repeat(32)],['b.jpg','wrong-key']]);
+ api.set(img,h,0);assert(img.srcset.includes('-384.webp 1x')&&img.srcset.includes('-768.webp 2x'));
+ assert.equal(img.getAttribute('src'),'a.jpg');
+ api.set(img,h,1);assert.equal(img.hasAttribute('srcset'),false);
+ assert.equal(img.getAttribute('src'),'b.jpg');
+ ctx.data.catalog.photoSets.clear();
+ img=mount();Object.defineProperty(d.querySelectorAll('.card-thumb img')[2],'naturalWidth',{value:850});
  api.fail(img);assert.equal(img.getAttribute('src'),'c.jpg');assert.equal(api.index(h),2);
  assert.equal(d.querySelector('.photo-index').textContent,'3');assert.equal(d.querySelector('.card-thumb[aria-pressed=true] img').getAttribute('src'),'c.jpg');
  api.ready(img);assert(!d.querySelector('.photo-loading,.photo-failed,.compact-photo'));
@@ -483,7 +490,7 @@ const appliedPartyLabel=vm.runInNewContext(
 function generatedRootOwner(source){return source.includes('const generatedRootBindings=')?section(source,'const generatedRootBindings=','function renderSummary(){'):'';}
 function homeModeOwner(source){return (source.match(/^const homeFormOnly=[^\n]+/m)?.[0]||'')+'\n';}
 function owner(source,kind){
- if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(')+(source.includes('function resultDeliveryState(')?section(source,'function resultDeliveryState(','function prepareSearchRun('):'');}
+ if(kind==='results'){const first=source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[],renderedCardEntries=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];")?"let renderedCardLimit=24,renderedCardScope='',renderedResultItems=[];":source.includes("let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;")?"let renderedCardLimit=24,renderedCardScope='',resultCardObserver=null;":"let renderedCardLimit=24,renderedCardScope='';";return section(source,'function previewSet(','const photoUrl=')+homeModeOwner(source)+generatedRootOwner(source)+section(source,first,'function syncFilters(')+(source.includes('function resultDeliveryState(')?section(source,'function resultDeliveryState(','function prepareSearchRun('):'');}
  if(kind==='calendar')return generatedRootOwner(source)+section(source,source.includes('function resultCalendarModel(){')?'function resultCalendarModel(){':'function renderCalendarStrip(','function renderActive(');
  const first=source.includes('function offerListInventory(')?'function offerListInventory(':'function renderOfferList(reset=false){';
  const start=source.indexOf(first),end=source.indexOf('function confirmTour(){',start);return end<0?source.slice(start):source.slice(start,end);
@@ -918,7 +925,7 @@ function cardRatingOwner(code){
  const ratingLine=code.includes(currentRatingValue)?'const ratingValue=h=>{work.evaluations++;const rating=h.rating;return Number.isFinite(rating)&&rating>0&&rating<=5?rating:null;}':'const ratingValue=h=>{work.evaluations++;return Number.isFinite(h.rating)&&h.rating>0&&h.rating<=5?h.rating:null;}';
  ctx.partyLabel=()=> '2 взрослых';ctx.shortAmount=n=>String(n);
  const infantChargeSource=code.match(/^const unknownInfantCharge=[^\n]+/m)[0];
- vm.createContext(ctx);vm.runInContext(section(code,'function cardOpensRooms(','function cardHTML(')+infantChargeSource+'\n'+ratingLine+'\n'+(code.includes(currentRatingText)?currentRatingText:previousRatingText)+'\n'+section(code,'function cardHTML(','function refreshOpenHotelRooms('),ctx);
+ ctx.data={};vm.createContext(ctx);vm.runInContext(section(code,'function previewSet(','const photoUrl=')+section(code,'function cardOpensRooms(','function cardHTML(')+infantChargeSource+'\n'+ratingLine+'\n'+(code.includes(currentRatingText)?currentRatingText:previousRatingText)+'\n'+section(code,'function cardHTML(','function refreshOpenHotelRooms('),ctx);
  const render=(value,index=1,provided=false)=>{const hotel={id:index,name:'Hotel <& '+index,resort:'Кемер',country:'4',stars:5,photos:[],offers:[]};Object.defineProperty(hotel,'rating',{get(){work.reads++;return value;}});const row={hotel,offers:[{key:'tour-'+index,total:100000}]};if(provided)row.rating=Number.isFinite(value)&&value>0&&value<=5?value:null;return ctx.cardHTML(row);};
  ctx.operatorLabel=name=>name;ctx.offerCountText=n=>n+' тура';
  return {work,render,card:row=>ctx.cardHTML(row),context:ctx,setFilters:f=>{state.filters=f;}};
@@ -979,6 +986,8 @@ const {JSDOM}=require('jsdom');
  // Reverse only the display changes for the byte pin. Both render paths below
  // use the current presentation, including its shared-date marker and status.
  const pinnedCard=previousCard
+  .replace('${previewAttribute(photoUrl(h,photoIndex),true)}','')
+  .replace('${previewAttribute(p)}','')
   .replace("matchesResultSearch(selectedOffer)","searchKey(selectedOffer.search||{})===searchKey(state.search)")
   .replace(" const unconfirmed=current&&unconfirmedOfferQuote(listing);\n if(unconfirmed)return unconfirmedCardHTML(h,listing,unconfirmed,currentVisible,offers[0]?.key===key);\n","")
   .replace("o.cached?'За '+guestsText(o):","")

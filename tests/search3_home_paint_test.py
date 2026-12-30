@@ -32,6 +32,62 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(status["status"], 200)
         return html
 
+    @patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "0"})
+    def test_compact_home_keeps_one_deferred_owner_and_hints_only_valid_faces(self):
+        self.site.install_compact_home()
+        assets = self.site.visual / "assets"
+        assets.mkdir(exist_ok=True)
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+            (assets / name).write_bytes((public.ROOT / "v2/visual-search/assets" / name).read_bytes())
+
+        def hints(markup):
+            return links(markup, rel="preload", **{"as": "font", "crossorigin": "anonymous",
+                         "media": "(max-width: 760px)", "type": "font/woff2"})
+
+        doc = self.home()
+        starter, = [attrs for tag, attrs in public.Page(doc).nodes if "data-search3-start" in attrs]
+        self.assertIn("defer", starter)
+        self.assertEqual(public.Page(doc).scripts.count(starter["src"]), 1)
+        self.assertGreater(doc.index("</form>"), doc.index('<script src="' + starter["src"]))
+        ru = "/visual-search/assets/inter-home-ru-v1.woff2"
+        latin = "/visual-search/assets/inter-form-v1.woff2"
+        self.assertEqual(hints(doc), [ru, latin])
+        self.assertLess(doc.index(latin), doc.index("data-search3-sheet="))
+        (assets / "inter-form-v1.woff2").write_bytes(b"partial")
+        self.assertEqual(hints(self.home()), [ru])
+        for page in [self.site.render()[0], self.home("country=4", "/?country=4"), self.home(uri="/index.php")]:
+            self.assertEqual(hints(page), [])
+        with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "1"}):
+            self.assertIn('data-search3-combined="1" defer', self.home())
+
+    def test_inert_results_omit_presentation_only_on_matching_clean_home(self):
+        def support(markup):
+            return markup.split('<div hidden inert data-home-search-support>', 1)[1].split(
+                '<div class="mobile-bottom"', 1)[0]
+
+        def controls(fragment):
+            return [(tag, {k: v for k, v in node.items() if k not in ("class", "aria-label")})
+                    for tag, node in public.Page(fragment).nodes if "data-icon" not in node]
+
+        original = support(self.original)
+        self.assertEqual(original.count("data-icon="), 10)
+        self.site.install_compact_home()
+        fast = support(self.home())
+        self.assertNotIn("data-icon=", fast)
+        self.assertLess(len(fast.encode()), len(original.encode()) - 2000)
+        self.assertEqual(controls(fast), controls(original))
+        for name in ("filter-top", "mobile-filter-footer", "filter-panel", "compact-search"):
+            self.assertIn('class="' + name + '"', fast)
+        self.assertEqual(support(self.home("country=4", "/?country=4")), original)
+        self.assertEqual(support(self.home(uri="/index.php")), original)
+        template = self.site.visual / "index.html"
+        previous = template.read_text()
+        template.write_text(previous.replace('id="cards"', 'id="cards" data-new-owner'))
+        self.assertIn("data-icon=", support(self.home()))
+        template.write_text(previous)
+        (self.site.visual / "app.js").write_bytes(b"updated")
+        self.assertEqual(support(self.home()), original)
+
     def test_mobile_containment_is_limited_to_lower_home_sections(self):
         selector = ".at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)"
         self.assertIn("@media(max-width:760px){" + selector + "{content-visibility:auto;", self.original)
@@ -77,6 +133,38 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(asset, self.home())
         self.assertIn("body.at-home-page{--at-font:Inter,sans-serif}", self.home())
         self.assertNotIn(asset, self.site.render()[0])
+
+    @patch.dict(os.environ, {"HTTP_REFERER": "https://anytoour.ru/", "HTTP_SEC_FETCH_SITE": "same-origin"})
+    def test_handoff_reuses_only_verified_home_icon(self):
+        source = public.ROOT / "v2"
+        svg, endpoint = self.site.root / "favicon.svg", self.site.root / "favicon.php"
+        png = self.site.visual / "assets/favicon.png"
+        png.write_bytes((source / "visual-search/assets/favicon.png").read_bytes())
+        svg.write_bytes((source / "favicon.svg").read_bytes())
+        expected = "/favicon.png?v=" + hashlib.sha256(svg.read_bytes()).hexdigest()[:16]
+        self.assertIn(expected, links(self.home(), rel="icon"))
+        original = "/visual-search/assets/favicon.png"
+
+        def icons(query="searched=1"):
+            return links(self.site.render(query=query)[0], rel="icon")
+
+        self.assertEqual(icons(), [original])
+        endpoint.write_bytes((source / "favicon.php").read_bytes())
+        self.assertEqual(icons(), [expected])
+        self.assertEqual(icons(""), [original])
+        self.assertEqual(icons("country=4"), [original])
+        with patch.dict(os.environ, {"HTTP_SEC_FETCH_SITE": "cross-site"}):
+            self.assertEqual(icons(), [original])
+        root_png = self.site.root / "favicon.png"
+        root_png.write_bytes(b"partial")
+        self.assertEqual(icons(), [original])
+        root_png.write_bytes(png.read_bytes())
+        self.assertEqual(icons(), [expected])
+        png.write_bytes(b"partial")
+        self.assertEqual(icons(), [original])
+        png.write_bytes(root_png.read_bytes())
+        svg.write_bytes(svg.read_bytes() + b" ")
+        self.assertEqual(icons(), [original])
 
     @patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "1", "ANYTOUR_SEARCH3_LIGHT_ENTRY_V1": "1"})
     def test_initial_form_font_has_a_pinned_fallback(self):
@@ -183,12 +271,16 @@ class HomePaintTest(unittest.TestCase):
             "app.js", "public-config-v1.js", "live-bridge.js", "filter-panel-v1.js")]
         data = variant("public-data-v1.js", "publicdata", prototype / "data.js", config)
         contact = variant("public-contact-v1.js", "messenger", prototype / "lead.js", app, config, bridge)
-        tour, results = visual / "tour-view-v2.js", visual / "result-view-v2.js"
+        tour, results = visual / "tour-view-v3.js", visual / "result-view-v3.js"
         tour.write_text("/* selected tour */")
         results.write_text("/* results */")
+        # A retained file with the same digest must not mask a stale V3
+        # module. The compiled controller requests the V3 path explicitly.
+        (visual / "result-view-v2.js").write_bytes(results.read_bytes())
         full = variant("public-app-v1.js", "liveapp", app, config, bridge, data, contact,
                        prototype / "messenger-context-v1.js", prototype / "messenger-flow-v1.js", tour)
-        entry = variant("entry-app-v1.js", "entryapp", full, panel, results)
+        flight = visual / "flight-picker-v18.js"
+        entry = variant("entry-app-v1.js", "entryapp", full, panel, flight, results)
         form = variant("home-form-v1.css", "home", visual / "styles.css")
         controls = variant("home-mobile-v1.css", "home", visual / "mobile-controls-v1.css")
         original = search()
@@ -199,8 +291,9 @@ class HomePaintTest(unittest.TestCase):
             scripts = public.Page(markup).scripts
             self.assertEqual(scripts[-1], url(full))
             self.assertEqual(scripts.count(url(panel)), 1)
+            self.assertEqual(scripts.count(url(flight)), 1)
             self.assertNotIn("entry-app-v1.js", markup)
-            self.assertNotIn("result-view-v2.js", markup)
+            self.assertNotIn("result-view-v3.js", markup)
             self.assertNotIn("data-result-sheet", markup)
             self.assertEqual(links(markup, rel="stylesheet"), styles)
             hints = links(markup, rel="preload", **{"as": "script"})
@@ -216,11 +309,12 @@ class HomePaintTest(unittest.TestCase):
         self.assertIn("/data/departures-v1.php", links(ready, rel="preload", **{"as": "fetch"}))
         self.assertNotIn("form_start", ready)
         expected = [url(entry) if script == url(full) else script
-                    for script in public.Page(original).scripts if script != url(panel)]
+                    for script in public.Page(original).scripts if script not in (url(panel), url(flight))]
         self.assertEqual(public.Page(ready).scripts, expected)
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
-        self.assertNotIn("result-view-v2.js", ready)
+        self.assertNotIn("flight-picker-v18.js", ready)
+        self.assertNotIn("result-view-v3.js", ready)
         self.check_form_hints(ready, url(entry))
         compact = [url(form), url(controls), styles[2]]
         self.assertEqual(links(ready, rel="preload", **{"as": "style"}), compact)
@@ -302,7 +396,7 @@ class HomePaintTest(unittest.TestCase):
             finally:
                 base.write_bytes(saved)
 
-        for dependency in (full, panel, results, entry, critical):
+        for dependency in (full, panel, flight, results, entry, critical):
             with self.subTest(stale=dependency.name):
                 saved = dependency.read_bytes()
                 try:

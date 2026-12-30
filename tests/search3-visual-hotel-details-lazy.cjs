@@ -21,7 +21,7 @@ function profileFixture(warm=true){
  const f=fixture(),pending=[],profiles=[],renders=[],groups=[],create=f.owner.create;
  f.ctx.window.V2_CONFIG={localTvCatalogEnabled:true};f.ctx.state={search:{country:'4'}};
  f.ctx.hotels.forEach(h=>{h.raw={id:h.id};h.offers=f.offerRows;});
- f.ctx.data={refreshHotelContent:ids=>new Promise((resolve,reject)=>pending.push({ids,resolve,reject})),
+ f.ctx.data={refreshHotelContent:(ids,displayed)=>new Promise((resolve,reject)=>pending.push({ids,displayed,resolve,reject})),
   hotelPresentation:raw=>({id:raw.id,name:'Updated '+raw.id,offers:[]})};
  f.ctx.renderResults=()=>renders.push('cards');f.ctx.refreshLiveHotel=id=>groups.push(id);
  f.owner.create=()=>({...create(),refreshHotelProfile:(h,scroll)=>profiles.push([h.id,h.name,scroll])});
@@ -57,6 +57,7 @@ function profileFixture(warm=true){
  for(const warm of [false,true]){
   const f=profileFixture(warm);f.offerRows[0]={key:'selected-group',meal:'BB',provider:'anex',raw:{anexKind:'group_minimum'}};
   f.ctx.openHotelDetails(1,{entryOfferKey:'selected-group',meal:'BB',scroll:123});
+  assert.strictEqual(f.pending[0].displayed,f.ctx.hotels[0].raw,'the room read identifies the mounted profile');
   if(!warm){f.ctx.window.AnyTourHotelDetails=f.owner;f.scripts[0].onload();await flush();}
   assert.deepEqual(f.renders,[['mount',1]],'exact rooms are available with the profile held');assert.deepEqual(JSON.parse(JSON.stringify(f.mountInputs[0])),{meal:'BB',rooms:null,expandedMore:[],preferredOfferKey:'selected-group'});assert.deepEqual(f.groups,[1]);
   const selection=f.ctx.selectedOffer,draft=f.ctx.hotelOfferDraft;f.pending[0].resolve(true);await flush();

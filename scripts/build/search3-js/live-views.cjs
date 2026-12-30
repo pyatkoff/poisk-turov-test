@@ -158,7 +158,9 @@ function viewController(version,url,count,connect){
  // Start on opening a hotel or its list of offers. A failed warm-up must
  // never interrupt the search, replace a card or prevent an explicit retry.
  function warm(){
-  if(warmed||views||window.navigator?.connection?.saveData)return;
+  if(warmed||views||document.hidden)return;
+  const connection=window.navigator?.connection;
+  if(connection?.saveData||['slow-2g','2g'].includes(connection?.effectiveType))return;
   warmed=true;load().catch(()=>{});
  }
  function invoke(index,args){
@@ -183,12 +185,12 @@ function viewController(version,url,count,connect){
  }
  return [warm,...Array.from({length:count},(_,i)=>(...args)=>invoke(i,args))];
 }
-async function splitLive(source,pins,privateNames,group,units,panel){
+async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
  const compact=async code=>{
   const result=await terser.minify(code.replaceAll("window.V2_CONFIG?.search3ContactMode==='messenger-only'","true"),{
-   compress:{defaults:false,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
+   compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
     reduce_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
    mangle:{toplevel:false,eval:false,properties:false},keep_fnames:privateNames,keep_classnames:true,
    format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_quoted_props:true,keep_numbers:true}
@@ -196,8 +198,12 @@ async function splitLive(source,pins,privateNames,group,units,panel){
   return group(result.code)+'\n';
  };
  // Preserve strict mode, and terminate each IIFE before the next owner.
- const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('tour-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
+ for(const method of require('./selected-data.cjs').methods){
+  const access=new RegExp('\\.'+method+'\\s*\\(');
+  assert(!access.test(core)&&access.test(bind),'selected API used before view: '+method);
+ }
+ const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({adapterVersion:'"+adapter.version+"',createAdapter:"+adapter.bind+",version:'"+version+"',create:"+bind+"});");
+ const url="visualResource('tour-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
  const controller='const [warmTourView,'+actions.join(',')+']=('+viewController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'));';
  let start=replaceOnce(core,'const popularity=window.AnyTourHotelPopularityV1;',controller+'\nconst popularity=window.AnyTourHotelPopularityV1;');
  // Do not compete for bandwidth with the first room or offer list.
@@ -211,7 +217,7 @@ async function splitLive(source,pins,privateNames,group,units,panel){
  const guard='const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;';
  start=replaceOnce(start,guard,"if(!window.AnyTourPublicConfigV1?.valid||window.V2_CONFIG?.search3PublicEntry!=='live'||window.V2_CONFIG.search3ContactMode!=='messenger-only'||window.V2_CONFIG.search3FormOnly||data.live!==true||data.preview!==false||data.scenario!=='live')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
  const app='/* Search3 liveapp '+[...pins,hash(view)].join(' ')+' */\n'+await compact(start);
- const entry=await require('./result-views.cjs').splitResults({start,app,compact,partition,replaceOnce,hash,panel});
+ const entry=await require('./result-views.cjs').splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
 module.exports={splitLive,partition,modalForm};

@@ -6,6 +6,8 @@ on:
     paths:
       - 'v2/visual-search/**'
       - 'v2/site-header-v2.php'
+      - 'v2/site-footer-v1.php'
+      - 'v2/favicon.php'
       - 'v2/site-header-v2.css'
       - 'v2/site-path-v1.php'
       - 'v2/phone-value.php'

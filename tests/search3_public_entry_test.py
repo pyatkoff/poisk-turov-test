@@ -150,6 +150,20 @@ class PublicEntryTest(unittest.TestCase):
         compressed = tag[:-1] + '-gzip"'
         gzip_match = {"If-None-Match": compressed, "Accept-Encoding": "gzip"}
         self.assertEqual(fetch(**gzip_match), (304, first[1], compressed, b""))
+        # If-None-Match uses weak comparison, including lists with commas
+        # inside quoted opaque values. Preserve the exact gzip suffix.
+        for value, expected in [
+            ('"other,version", ' + tag, tag),
+            (tag + ', W/"old"', tag),
+            (tag[2:], tag),
+            ('W/"old",\t' + compressed[2:], compressed),
+            ('"old", ' + compressed + ', "other"', compressed),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(fetch(**{"If-None-Match": value}), (304, first[1], expected, b""))
+        for value in ('"old", "stale"', tag + ', invalid', 'broken, ' + tag,
+                      '*, ' + tag, '"unclosed, ' + tag, 'w/' + tag[2:], compressed + ', ' + tag):
+            self.assertEqual(fetch(**{"If-None-Match": value}), first)
         for other in (tag[:-1] + '-gzip-gzip"', tag[:-1] + '-other"', 'W/"outdated-gzip"', '*'):
             self.assertEqual(fetch(**{"If-None-Match": other}), first)
         for override in [
@@ -160,6 +174,8 @@ class PublicEntryTest(unittest.TestCase):
             with self.subTest(override=override):
                 self.assertEqual(fetch(**override, **match)[:3], (200, "no-store", None))
                 self.assertEqual(fetch(**override, **gzip_match)[:3], (200, "no-store", None))
+                self.assertEqual(fetch(**override, **{"If-None-Match": '"old", ' + tag})[:3],
+                                 (200, "no-store", None))
         site = self.root / "site_conf.php"
         for policy in ["Set-Cookie: session=test", "Cache-Control: no-store", "Pragma: no-cache"]:
             site.write_text(f"<?php header('{policy}');")
@@ -230,7 +246,7 @@ class PublicEntryTest(unittest.TestCase):
                         config = next(src for src in page.scripts if src and src.startswith("/visual-search/public-config-v1.js?"))
                         self.assertLess(page.resources.index(expected["href"]), page.resources.index(config))
 
-    def test_meal_catalog_preload_requires_clean_live_form_and_all_local_readers(self):
+    def install_compact_home(self):
         self.install_home()
         self.profile("live")
         # Exercise the actual inlined home and search branches. Both reorder script hints.
@@ -240,6 +256,39 @@ class PublicEntryTest(unittest.TestCase):
                             ("home-mobile-v1.css", "mobile-controls-v1.css")):
             digest = hashlib.sha256((self.visual / owner).read_bytes()).hexdigest()
             (self.visual / name).write_text("/* Search3 home " + digest + " */\n")
+
+    def test_home_cover_versions_are_read_once_and_rechecked_on_next_render(self):
+        self.install_compact_home()
+        jpeg, avif = "home-hero-v1-680.jpg", "home-hero-v1-680.avif"
+        for name in (jpeg, avif, "home-hero-v1.jpg", "home-hero-v1-1100.avif"):
+            shutil.copyfile(ROOT / "v2" / name, self.root / name)
+        helper = self.root / "asset-version-v1.php"
+        source = helper.read_text().replace("    $hash = @hash_file", """
+    if (str_starts_with(basename($path), 'home-hero-')) {
+        file_put_contents(__DIR__ . '/reads', basename($path) . PHP_EOL, FILE_APPEND);
+    }
+    $hash = @hash_file""")
+        helper.write_text(source)
+        def render():
+            (self.root / "reads").write_text("")
+            html, status = self.render(self.root / "home-entry-v1.php", "/index.php", "", "/")
+            self.assertEqual(status["status"], 200)
+            reads = (self.root / "reads").read_text().splitlines()
+            self.assertEqual(reads.count(jpeg), 1)
+            self.assertEqual(len(reads), len(set(reads)))
+            return html
+        self.assertIn(avif + "?v=5b49e53cf8fe463f", render())
+        for name in (avif, jpeg):
+            target = self.root / name
+            original = target.read_bytes()
+            target.write_bytes(b"!" + original[1:])
+            html = render()
+            self.assertNotIn(avif, html)
+            self.assertIn(jpeg + "?v=" + hashlib.sha256((self.root / jpeg).read_bytes()).hexdigest()[:16], html)
+            target.write_bytes(original)
+
+    def test_meal_catalog_preload_requires_clean_live_form_and_all_local_readers(self):
+        self.install_compact_home()
         original = Page(self.render()[0])
         pins = [a["href"].split("?v=")[1] for t, a in original.nodes if t == "link" and a.get("rel") == "stylesheet"]
         self.assertEqual(len(pins), 3)
@@ -370,6 +419,41 @@ class PublicEntryTest(unittest.TestCase):
                 self.assertNotIn("form_start", html)
                 self.assertNotIn('as="fetch"', html)
                 self.assertNotIn("data-search3-start", html)
+
+    def test_inline_sheet_reuses_version_and_detects_same_size_atomic_replacement(self):
+        sheet = self.visual / "home-form-v1.css"
+        old, new = b".a{color:red}", b".b{color:red}"
+        sheet.write_bytes(old)
+        pending = sheet.with_suffix(".next")
+        pending.write_bytes(new)
+        os.utime(pending, (sheet.stat().st_atime, sheet.stat().st_mtime))
+        probe = r"""
+        function file_get_contents($path, $include=false, $context=null, $offset=0, $length=null) {
+            $GLOBALS['reads']++;
+            $handle = fopen($path, 'rb');
+            try { return stream_get_contents($handle, $length, $offset); }
+            finally { fclose($handle); }
+        }
+        define('V2_VISUAL_ENTRY_ALLOWED', true);
+        require $argv[1];
+        $versions = [];
+        $reads = 0;
+        $url = v2_visual_search_public_asset_url('./home-form-v1.css', ['resourceBase'=>'/visual-search/'], $versions);
+        $first = v2_visual_sheet($argv[2], $versions, 90000);
+        $limited = v2_visual_sheet($argv[2], $versions, 4);
+        if (!rename($argv[3], $argv[2])) exit(2);
+        $second = v2_visual_sheet($argv[2], $versions, 90000);
+        $digest = v2_visual_asset_digest($argv[2], $versions);
+        echo json_encode([$reads, $url, $first, $limited, $second, $digest], JSON_THROW_ON_ERROR);
+        """
+        run = subprocess.run([PHP, "-n", "-d", "disable_functions=file_get_contents,hash_file",
+                              "-d", "allow_url_fopen=0", "-r", probe, str(self.visual / "entry-v1.php"),
+                              str(sheet), str(pending)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        first, second = (hashlib.sha256(data).hexdigest() for data in (old, new))
+        self.assertEqual(json.loads(run.stdout), [
+            2, "/visual-search/home-form-v1.css?v=" + first[:12],
+            [old.decode(), first], None, [new.decode(), second], second])
 
     def test_first_paint_uses_current_styles_on_empty_search_only(self):
         self.profile("live")
@@ -541,8 +625,10 @@ class PublicEntryTest(unittest.TestCase):
             return target
 
         app, config, bridge, view = [self.visual / name for name in
-                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v2.js")]
+                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v3.js")]
         view.write_text("window.AnyTourSelectedViewV1={};")
+        # Earlier tabs keep the V2 URL. It must not satisfy a V3 proof.
+        (self.visual / "tour-view-v2.js").write_bytes(view.read_bytes())
         adapter = stamp("public-data-v1.js", "publicdata", [self.root / "prototype-search/data.js", config])
         contact = stamp("public-contact-v1.js", "messenger", [self.root / "prototype-search/lead.js", app, config, bridge])
         messenger = [self.root / ("prototype-search/messenger-" + key + "-v1.js") for key in ("context", "flow")]
@@ -555,7 +641,7 @@ class PublicEntryTest(unittest.TestCase):
             self.assertEqual(status["status"], 200)
             self.assertEqual(html.count("/visual-search/public-app-v1.js?"), 1 if query else 2)
             self.assertNotIn("/visual-search/app.js?", html)
-            self.assertNotIn("tour-view-v2.js", html)
+            self.assertNotIn("tour-view-v3.js", html)
             self.assertNotIn("/prototype-search/messenger-", html)
         for owner in owners:
             original = owner.read_bytes()
@@ -567,6 +653,23 @@ class PublicEntryTest(unittest.TestCase):
                 self.assertEqual(html.count("/visual-search/app.js?"), 2)
             finally:
                 owner.write_bytes(original)
+
+        # The paired adapter can only be used with its exact selected view.
+        stamp("public-data-v1.js", "selecteddata", [self.root / "prototype-search/data.js", config])
+        stamp("public-app-v1.js", "liveapp", owners)
+        for query in ("", "country=4&searched=1"):
+            uri = "/poisk-turov/" + ("?" + query if query else "")
+            self.assertIn("public-data-v1.js", self.render(query=query, uri=uri)[0])
+            for owner in [*owners, self.visual / "public-app-v1.js"]:
+                original = owner.read_bytes()
+                try:
+                    owner.write_bytes(b"partial")
+                    html = self.render(query=query, uri=uri)[0]
+                    self.assertNotIn("public-data-v1.js", html)
+                    self.assertNotIn("public-app-v1.js", html)
+                    self.assertIn("/prototype-search/data.js?", html)
+                finally:
+                    owner.write_bytes(original)
 
     def test_compact_contact_only_on_matched_public_live_search(self):
         contact = self.visual / "public-contact-v1.js"

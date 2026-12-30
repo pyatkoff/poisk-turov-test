@@ -161,7 +161,26 @@ function compactHomeCSS(code) {
     const rest = output.slice(0, start.offset) + output.slice(end.offset);
     if (!rest.includes('verification-spin') && !output.slice(start.offset, end.offset).includes('/*')) output = rest;
   }
-  return compactFormDeclarations(output);
+  return joinFormMedia(compactFormDeclarations(output));
+}
+
+// Filtering the results can leave consecutive copies of the same media
+// condition. Join only literal neighbours, preserving rule and layer order.
+function joinFormMedia(code) {
+  const tree = css.parse(code, { ...strict, positions: true });
+  let prior = '', end = 0, cursor = 0, output = '';
+  for (const rule of tree.children) {
+    if (rule.type !== 'Atrule' || rule.name !== 'media' || !rule.block) continue;
+    const start = rule.loc.start.offset;
+    const header = code.slice(start, rule.block.loc.start.offset + 1);
+    if (start === end && header === prior && !header.includes('/*')) {
+      output += code.slice(cursor, start - 1);
+      cursor = rule.block.loc.start.offset + 1;
+    }
+    prior = header;
+    end = rule.loc.end.offset;
+  }
+  return output + code.slice(cursor);
 }
 
 // Match the complete selector list, property and priority for the full visual

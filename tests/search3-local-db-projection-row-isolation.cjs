@@ -5,7 +5,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 
-const source=fs.readFileSync(path.join(__dirname,'..','v2','search3-local-db-provider-v1.js'),'utf8');
+const production=process.argv[2]==='--public-provider';
+const owner=path.join(__dirname,'..','v2','search3-local-db-provider-v1.js');
+const source=fs.readFileSync(production?process.argv[3]:owner,'utf8');
 const sandbox={};
 vm.runInNewContext(source,sandbox,{filename:'search3-local-db-provider-v1.js'});
 const local=sandbox.AnyTourLocalDbProviderV1;
@@ -56,4 +58,16 @@ test('listing and identity authority stay snapshot-fail-closed',()=>{
  assert.equal(local.parse(payload([stored('b'),badIdentity])),null);
  const badListing=stored('e');badListing.listing.selection_state='enabled';
  assert.equal(local.parse(payload([stored('b'),badListing])),null);
+});
+
+if(production)test('public LOCAL retains the frozen API, validated offers and public endpoint guard',()=>{
+ const original={};
+ vm.runInNewContext(fs.readFileSync(owner,'utf8'),original);
+ const descriptor=api=>Object.keys(api).map(k=>[k,typeof api[k]==='function'?[api[k].name,api[k].length]:api[k]]);
+ assert.ok(Object.isFrozen(local));
+ assert.deepEqual(descriptor(local),descriptor(original.AnyTourLocalDbProviderV1));
+ assert.equal(local.localCandidate(),false);
+ assert.equal(local.endpoint(),null);
+ const data=payload([stored()]);
+ assert.deepEqual(structuredClone(local.parse(data)),structuredClone(original.AnyTourLocalDbProviderV1.parse(data)));
 });

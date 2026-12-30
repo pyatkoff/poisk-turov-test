@@ -10,10 +10,12 @@ const selectedHelpers=[
  'offerQuoteErrorText','rememberProviderView','selectionStepsHTML',
  'tourvisorFlightUncertain','canExplainFlightPrice','fuelAmount','fuelIncludedInPrice','fuelText',
  'leadReadyOffer','hasSelectedHotelFlights','withFlightPair','otherAnexOperator',
- 'messengerActive','anexAdditionalUnconfirmed','contactActionLabel','messengerContactOnly'
+ 'messengerActive','anexAdditionalUnconfirmed','contactActionLabel','messengerContactOnly',
+ 'needsRefresh','refreshOfferActionLabel','refreshOfferNotice','priceNote','roomLabel',
+ 'flightDateText','flightPairFor','offerCountText','previousOfferListStep','isAnexMinimum'
 ];
 const actions=[
- 'createResultPanel','renderReadyResults',
+ 'createResultPanel','renderReadyResults','resultModalRoute','providerHistoryRoute','anexApplicationReloadRecord',
  'renderResultCards','renderCalendarStrip','renderActive','renderSearchStatus',
  'renderMoreResultCards','renderFavorites','openAllOffers','renderOfferList',
  'renderHotelDetails','openHotelDetails','renderGallery','refreshOpenHotelRooms',
@@ -31,6 +33,7 @@ const actions=[
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
  'calendarStripEntries','refreshSavedView','toggleFavorite',
  'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
+ 'syncDrawerViewport','syncPriceViewport',
  ...selectedHelpers
 ];
 
@@ -122,7 +125,7 @@ function resultController(version,url,count,connect,install){
  // or price request can run here. Keep the compact cascade until submission.
  function intent(ev){
   if(!ev.isTrusted||pending||document.hidden||navigator.connection?.saveData
-     ||['slow-2g','2g'].includes(navigator.connection?.effectiveType))return;
+     ||['slow-2g','2g','3g'].includes(navigator.connection?.effectiveType))return;
   prepare().catch(()=>{});
  }
  const button=$('#search-form .search-submit');
@@ -263,7 +266,68 @@ function fixedModalState(source){
  for(const [a,b] of edits.reverse())source=source.slice(0,a)+'(void 0)'+source.slice(b);
  return source;
 }
-async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}){
+// History for rooms, gallery and offers can only exist after the first
+// result mount. Keep the pickers and route fallback in the initial form.
+function deferResultHistory(code,replaceOnce){
+ const start=code.indexOf(" if(!homeFormOnly){\n  if(type==='flights'){const o=flightDraft?.base");
+ const end=code.indexOf(" if(type==='dates')return {type,source:dateContext",start);
+ if(start<0||end<=start)throw Error('Missing result history block');
+ const block=code.slice(start,end);
+ require('node:assert/strict').deepEqual(Array.from(block.matchAll(/if\(type==='([^']+)'/g),m=>m[1]),
+  ['flights','selected-tour','offer','all-offers','hotel-details','hotel-details','gallery']);
+ const head='function uiRoute(){';
+ return replaceOnce(replaceOnce(code,block,' const detail=resultModalRoute(type);if(detail)return detail;\n'),
+  head,'function resultModalRoute(type){'+block+'}\n'+head);
+}
+// Offer-only formatters are lexical arrows. Expose just these reviewed
+// functions to the same dependency analysis as the other declarations.
+// A new eager caller keeps its helper in the entry or fails the selected
+// view guard. Preserve the original parameters and expression verbatim.
+function offerFunctions(source){
+ const assert=require('node:assert/strict');
+ const names=new Set([
+  'flightDateText','flightLabel','needsRefresh','offerActionLabel','refreshOfferActionLabel',
+  'refreshOfferNotice','cachedPriceNote','priceNote','cardPriceNote','offerMetaNote',
+  'roomLabel','ratingText','flightPairFor','offerGroupKey','sharedOfferNote',
+  'offerCountText','offerSearchContext','byId'
+ ]);
+ const tree=require('acorn').parse(source,{ecmaVersion:2022});
+ const body=tree.body.at(-1).expression.callee.body.body;
+ for(const node of body.slice().reverse()){
+  if(node.type!=='VariableDeclaration'||!names.has(node.declarations[0].id.name))continue;
+  const [{id,init}]=node.declarations;
+  assert(node.kind==='const'&&node.declarations.length===1&&init.type==='ArrowFunctionExpression'
+   &&!init.async&&init.params.every(p=>p.type==='Identifier'),id.name);
+  const text=source.slice(init.body.start,init.body.end);
+  assert(!/\b(?:this|super|arguments)\b/.test(text),id.name);
+  const block=init.expression?'{return ('+text+');}':text;
+  source=source.slice(0,node.start)+'function '+id.name+'('+init.params.map(p=>p.name).join(',')+')'+block+source.slice(node.end);
+  names.delete(id.name);
+ }
+ assert.equal(names.size,0,'missing offer formatters: '+[...names]);
+ return source;
+}
+// The filter drawer and the two price footers can only be opened after
+// mounting results. Leave keyboard handling for the form in the entry and
+// keep the exact order of DOM reads and writes once the view is connected.
+function viewportProjection(code,home=false){
+ const start=code.indexOf('function syncDestinationViewport(){');
+ if(home&&start<0)return code;
+ const end=code.indexOf("window.visualViewport?.addEventListener('resize',syncDestinationViewport);",start);
+ const owner=code.slice(start,end);
+ if(start<0||end<=start||require('node:crypto').createHash('sha256').update(owner).digest('hex')!=='e5855f48f8ceef4416a2b480aed38e6636573f3de79f07f2482a989c99a31570')
+  throw Error('Review changed viewport owner before splitting result handlers');
+ const drawer=owner.indexOf(" const panel=$('#filter-panel'),drawerKeyboard=");
+ const shared=owner.indexOf(" m.classList.toggle('viewport-keyboard',!!keyboard);");
+ const price=owner.indexOf(' // When the fixed price consumes');
+ const focus=owner.indexOf(' if(m.open&&(v?.scale||1)<=1.01){');
+ const view=home?'':'function syncDrawerViewport(v){'+owner.slice(drawer,shared)+'}\nfunction syncPriceViewport(m){'+owner.slice(price,focus)+'}\n';
+ return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
+  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
+}
+async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
+ start=viewportProjection(start);
+ start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
  // transition. The full list sort and paint are needed only after mount.
@@ -275,9 +339,10 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  const marker='void ('+resultController.toString()+');';
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
  const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
- const version=hash(JSON.stringify([hash(app),hash(panel),bind,args,actions]));
- const view=panel+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('result-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
+ if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
+ const version=hash(JSON.stringify([hash(app),hash(panel),hash(flight),bind,args,actions]));
+ const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
+ const url="visualResource('result-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=replaceOnce(fixedModalState(core),marker,controller);
@@ -286,6 +351,6 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  // If no cards have ever been painted, cancel must paint that snapshot.
  initial=replaceOnce(initial,'updateSearchUI();collapseSearch();renderFilters();updateURL();',
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
- return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
+ return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
-module.exports={splitResults,deferHotelActions,fixedModalState};
+module.exports={viewportProjection,splitResults,deferHotelActions,fixedModalState};

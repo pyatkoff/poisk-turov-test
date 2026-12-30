@@ -232,7 +232,12 @@ async function browserAcceptance(){
      const stars=Number(profile.category),starOwner=row.locator('.destination-hotel-copy>.hotel-stars');
      assert.equal(await starOwner.textContent(),'★'.repeat(stars),'separate star owner preserves the exact canonical category');
      assert.equal(await starOwner.getAttribute('aria-label'),stars===1?'1 звезда':stars<5?stars+' звезды':stars+' звёзд','canonical category remains accessible');
-     assert.equal(await row.locator('img').getAttribute('src'),original.items[0].primaryImage||original.items[0].images[0],'saved LOCAL thumbnail reaches the existing renderer');
+     // Only a visible, retained suggestion should fetch an unindexed JPEG.
+     const photo=row.locator('img');
+     assert.equal(await photo.getAttribute('data-original'),original.items[0].primaryImage||original.items[0].images[0]);
+     await photo.scrollIntoViewIfNeeded();
+     await page.waitForFunction(img=>img.isConnected&&img.hasAttribute('src'),await photo.elementHandle(),{timeout:5000});
+     assert.equal(await photo.getAttribute('src'),original.items[0].primaryImage||original.items[0].images[0],'saved LOCAL thumbnail reaches the existing renderer');
      assert.equal(await page.locator('#destination-query').inputValue(),profile.name,'hydration preserves the accepted legacy query');
      assert.equal(starts(),0,'opening/typing/reading LOCAL content starts no tour search');
      assert(!transport.calls.some(c=>['search','quote_start','quote_calculate','quote','quote_select_flights'].includes(c.action)),'picker performs no supplier search/quote fixture action');
@@ -276,6 +281,8 @@ async function browserAcceptance(){
     const profileResponse=()=>page.waitForResponse(res=>new URL(res.url()).pathname===reader,{timeout:10000});
     const waitForDescription=description=>page.waitForFunction(copy=>document.querySelector('#modal-body')?.textContent.includes(copy),description,{timeout:10000});
     const readChoices=()=>page.locator('.room-offer-choice').evaluateAll(rows=>rows.map(el=>({key:el.dataset.offerKey,price:el.querySelector('.hotel-room-price strong')?.textContent})));
+    // The following scenario checks the no-store revalidation of an expired profile.
+    await page.waitForTimeout(3100);
     const originalRead=profileResponse();
     await openHotel();await page.locator('#hotel-room-count').waitFor({timeout:10000});assert.equal((await originalRead).status(),200);await waitForDescription(original.items[0].description);
     assert((await page.locator('#modal-body').textContent()).includes('Два тестовых бассейна'));assert((await page.locator('#modal-body').textContent()).includes('Wi-Fi в общественных местах'));

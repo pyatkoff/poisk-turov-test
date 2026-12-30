@@ -116,6 +116,11 @@ async function measure(driver,engine,size,root,html,evidence) {
           'search must finish and the first LOCAL response reach the browser before entry');
         assert.equal(await driver.evaluate('document.querySelector('+JSON.stringify(card)+').textContent.trim()'),'Номера и цены');
         assert.deepEqual(fx.quotes,[]);
+        // Exercise an expired result profile on the first cold room opening.
+        // The 0–2999 ms reuse case is covered by search3-prototype-inventory-lifecycle.
+        // Leave the actual click, paint clock and both response revisions untouched.
+        assert.ok(await until(driver,'window.AnyTourPrototypeData.hotelPresentation({id:'+profile.id+'},{country:"4"}).note==='+JSON.stringify(warmCopy),10000),'the first LOCAL revision was applied');
+        await delay(3100);
         const expected={id:profile.id,key,row:selector,card,room:tour.roomType,amount:tour.price};
         await driver.evaluate('('+observeRoom.toString()+')('+JSON.stringify(expected)+')');
         fx.arm();
@@ -171,7 +176,7 @@ async function run() {
   fs.mkdirSync(evidence,{recursive:true});
   const {html,source,entrySHA256}=liveEntry(root);
   const report={source,entrySHA256,trip,hotel:profile.id,key,room:tour.roomType,amount:tour.price,
-    method:'Normal compiled PHP and private TV search; one fresh no-store loopback origin per navigation. Warm LOCAL profile 1 completes before the native hotel card click. Only the explicit modal GET of profile 2 has the indicated delay. Readiness is the first of two stable paint frames where the matching room name, meal, RUB price and native verification control are all visible and hit-tested. Any explicit recovery scroll follows the measurement. No external supplier or lead traffic.',
+    method:'Normal compiled PHP and private TV search; one fresh no-store loopback origin per navigation. The applied LOCAL profile 1 ages for 3100 ms before the native hotel card click. Only the explicit modal GET of profile 2 has the indicated delay. Readiness is the first of two stable paint frames where the matching room name, meal, RUB price and native verification control are all visible and hit-tested. Any explicit recovery scroll follows the measurement. No external supplier or lead traffic.',
     engines:await measureEngines(root,html,async(driver,engine,size)=>{
       const groups=await measure(driver,engine,size,root,html,evidence);
       const readingPosition=await require('./search3-visual-reading-position.cjs').measureReadingPosition(driver,root,html);

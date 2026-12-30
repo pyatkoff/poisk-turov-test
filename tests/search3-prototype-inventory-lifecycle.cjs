@@ -3,6 +3,12 @@
 // parser; every HTTP/rt.api response is controlled. No supplier or database I/O.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
 const rootDir=path.resolve(__dirname,'..');
+// Optional second pass over the same fixtures, with the actual LIVE pair.
+// Only the canonical adapter supports a configured Andromeda endpoint.
+const selectedBuild=process.argv[2]==='--selected-build'&&path.resolve(process.argv[3]);
+const selectedUnits=selectedBuild&&['public-data-v1.js','tour-view-v3.js'].map(name=>
+ new vm.Script(fs.readFileSync(path.join(selectedBuild,'visual-search',name),'utf8'),{filename:name}));
+let pairedFixtures=0;
 const prototypeDataSource=fs.readFileSync(path.join(rootDir,'v2/prototype-search/data.js'),'utf8');
 const prototypeAppSource=fs.readFileSync(path.join(rootDir,'v2/prototype-search/app.js'),'utf8');
 assert.doesNotMatch(prototypeDataSource,/\b(?:rehydrateCached|cachedRehydration|rehydrateAnexCached|rehydrateAndromedaCached)\b/,
@@ -213,7 +219,13 @@ function harness({emptyPublic=false,publicResults=live,URLClass=URL,database,api
  win.addEventListener('anytour:quote-failure',event=>quoteFailures.push(event.detail));
  const sandbox={window:win,fetch,URL:URLClass,URLSearchParams,AbortController,DOMException,structuredClone,console,crypto:crypto.webcrypto,TextEncoder,Date:class extends Date{static now(){return clock();}},setTimeout:win.setTimeout,clearTimeout:win.clearTimeout};
  vm.createContext(sandbox);
- for(const name of ['search3-canonical-profiles-v1.js','search3-local-db-provider-v1.js','prototype-search/data.js'])vm.runInContext(fs.readFileSync(path.join(rootDir,'v2',name),'utf8'),sandbox,{filename:name});
+ const paired=selectedUnits&&!native&&!andromedaQuote;
+ for(const name of ['search3-canonical-profiles-v1.js','search3-local-db-provider-v1.js',...(paired?[]:['prototype-search/data.js'])])
+  vm.runInContext(fs.readFileSync(path.join(rootDir,'v2',name),'utf8'),sandbox,{filename:name});
+ if(paired){
+  for(const unit of selectedUnits)unit.runInContext(sandbox);
+  pairedFixtures++;
+ }
  const data=win.AnyTourPrototypeData;
  if(!emptyPublic){data.catalog.departures.push({id:1,name:'Москва'});data.catalog.countries.push({id:4,name:'Турция',tourvisorIds:['4']});}
  const start=async(filters={min:0,max:null})=>{await data.search(structuredClone(trip),event=>{events.push(event);onEvent?.(event,data);},[],filters);await flush();};
@@ -221,7 +233,7 @@ function harness({emptyPublic=false,publicResults=live,URLClass=URL,database,api
  const poll=async()=>{const entry=[...timers].find(([,value])=>value.delay<=2500);assert.ok(entry,'pending poll required');timers.delete(entry[0]);await entry[1].fn();await flush();};
  const latest=()=>events.filter(e=>e.type==='results').at(-1)?.hotels||[];
  const providers=()=>[...new Set(latest().flatMap(h=>h.offers.map(o=>o.provider)))].sort();
- return {data,start,resume,poll,events,calls,dbBodies,nativeCalls,anexCalls,andromedaQuoteCalls,quoteFailures,quoteWarnings,searchLogs,observationCalls,mealCatalogCalls,destinationCalls,localContentCalls,latest,providers,timers,get searchId(){return currentId;}};
+ return {win,data,start,resume,poll,events,calls,dbBodies,nativeCalls,anexCalls,andromedaQuoteCalls,quoteFailures,quoteWarnings,searchLogs,observationCalls,mealCatalogCalls,destinationCalls,localContentCalls,latest,providers,timers,get searchId(){return currentId;}};
 }
 const tests=[];const test=(name,fn)=>tests.push([name,fn]);
 function localContentPayload(ids,{missing=[],revision=1,name='LOCAL'}={}){
@@ -312,10 +324,30 @@ test('a conflicting LOCAL content revision rejects the complete new batch withou
  conflict=false;assert.equal(await h.data.refreshHotelContent([101]),true);assert.equal(contentHotel(h,101).name,'LOCAL 101');
  assert.equal(h.timers.size,0);
 });
+test('a new search cancels stale content reads and owns both automatic slots immediately',async()=>{
+ // Simulate a fetch implementation that ignores abort until well after the new search starts.
+ const gates=[],h=harness({api:action=>action==='search_results'?live(201):undefined,
+  localContent:()=>{const gate=defer();gates.push(gate);return gate.promise;}});
+ const sizes=()=>h.localContentCalls.map(c=>c.ids.length);
+ const finish=async(index,name)=>{gates[index].resolve(localContentPayload(h.localContentCalls[index].ids,{name}));await flush();};
+ await h.start();await h.poll();await flush();
+ assert.deepEqual(sizes(),[100,100]);
+ await h.start();await h.poll();await flush();
+ assert.deepEqual(sizes(),[100,100,100,100],'current reads never wait on stale responses');
+ assert.deepEqual(h.localContentCalls.map(c=>c.signal.aborted),[true,true,false,false]);
+ await finish(0,'STALE');await finish(1,'STALE');
+ assert.deepEqual(sizes(),[100,100,100,100],'old completions cannot free slots of the current search');
+ assert.equal(h.latest()[0].name,'FICTIONAL HOTEL 101');
+ await finish(2,'CURRENT');
+ assert.deepEqual(sizes(),[100,100,100,100,1]);
+ await finish(3,'CURRENT');await finish(4,'CURRENT');
+ assert.equal(h.latest()[0].name,'CURRENT 501');assert.equal(h.timers.size,0);
+});
 test('old LOCAL content completion cannot mutate a new generation or release its same-ID read',async()=>{
  const gates=[],h=harness({localContent:()=>{const gate=defer();gates.push(gate);return gate.promise;}});
  const old=h.data.refreshHotelContent([101]);h.data.stop();const current=h.data.refreshHotelContent([101]);
  await flush();assert.deepEqual(contentReadIds(h),[[101],[101]]);
+ assert.deepEqual(h.localContentCalls.map(call=>call.signal.aborted),[true,false]);
  gates[0].resolve(localContentPayload([101],{name:'OLD'}));assert.equal(await old,false);assert.equal(contentHotel(h,101).name,'BEFORE 101');
  const same=h.data.refreshHotelContent([101]);await flush();assert.equal(h.localContentCalls.length,2,'old finally leaves the new reservation intact');
  gates[1].resolve(localContentPayload([101],{revision:2,name:'CURRENT'}));assert.deepEqual(await Promise.all([current,same]),[true,true]);
@@ -328,6 +360,45 @@ test('automatic result content enrichment and explicit hotel refresh share the p
  gate.resolve(localContentPayload([501,502]));assert.equal(await explicit,true);await flush();
  assert.equal(h.localContentCalls.length,1);assert.equal(h.latest().find(hotel=>hotel.id===501).name,'LOCAL 501');
  assert.equal(h.calls.filter(call=>call.action==='search_start').length,1,'content refresh never starts another search');
+});
+test('room opening reuses one recent applied LOCAL revision per hotel, explicit refresh stays fresh',async()=>{
+ let time=Date.now(),rev=1;
+ const h=harness({clock:()=>time,api:action=>action==='search_results'?live(3):undefined,
+  localContent:ids=>localContentPayload(ids,{revision:rev})});
+ await h.start();await h.poll();await flush();
+ const [first,second,third]=h.latest().map(hotel=>hotel.raw);
+ assert.equal(first.localContentRevision,1);assert.equal(first.localHotelId,1501);
+ time+=2999;
+ assert.equal(await h.data.refreshHotelContent([501],first),false);
+ assert.equal(await h.data.refreshHotelContent([502],second),false);
+ assert.deepEqual(contentReadIds(h),[[501,502,503]]);
+ rev=2;
+ assert.equal(await h.data.refreshHotelContent([501],first),true,'reopening must revalidate');
+ assert.equal(await h.data.refreshHotelContent([503]),true,'an explicit read cannot be suppressed');
+ assert.equal(contentHotel(h,503).raw.localContentRevision,2);
+ assert.equal(await h.data.refreshHotelContent([503],third),true);
+ assert.deepEqual(contentReadIds(h),[[501,502,503],[501],[503],[503]]);
+});
+test('room profile reuse excludes stale, absent, failed, foreign and unapplied revisions',async()=>{
+ for(const mode of ['expired','backwards','stop','missing','failure','foreign-id','foreign-profile','old-revision','failed-recheck']){
+  let time=Date.now();
+  const h=harness({clock:()=>time,api:action=>action==='search_results'?live(1):undefined,
+   localContent:(ids,signal,calls)=>{
+    if(mode==='failure'&&calls.length===1||mode==='failed-recheck'&&calls.length===2)return {response:{ok:false}};
+    return localContentPayload(ids,{missing:mode==='missing'&&calls.length===1?[501]:[]});
+   }});
+  await h.start();await h.poll();await flush();
+  const shown={...h.latest()[0].raw};
+  if(mode==='expired')time+=3000;
+  if(mode==='backwards')time--;
+  if(mode==='stop')h.data.stop();
+  if(mode==='foreign-id')shown.anytourHotelId=502;
+  if(mode==='foreign-profile')shown.localHotelId=1502;
+  if(mode==='old-revision')shown.localContentRevision=0;
+  if(mode==='failed-recheck')assert.equal(await h.data.refreshHotelContent([501]),false);
+  assert.equal(await h.data.refreshHotelContent([501],shown),true,mode);
+  assert.equal(h.localContentCalls.length,mode==='failed-recheck'?3:2,mode);
+ }
 });
 for(const provider of ['anex','andromeda']){
  const source=provider==='anex'?directAnex:directAndromeda;
@@ -2125,10 +2196,13 @@ const calendarRead=(h,signal,filters={},s=trip,from=calendarFrom,to=calendarTo)=
 test('calendar revisit reuses both successful windows without changing money or authority',async()=>{
  const now=Date.parse('2026-09-22T16:00:00Z');
  const h=harness({clock:()=>now,database:(i,p)=>calendarSnapshot(p,new Date(now+60000).toISOString())});
+ const parser=h.win.AnyTourLocalDbProviderV1;let parses=0;
+ h.win.AnyTourLocalDbProviderV1={...parser,parse(packet){parses++;return parser.parse(packet);}};
  const first=await calendarRead(h);assert.equal(h.dbBodies.length,2);const original=JSON.stringify(first);
  first[0].name='consumer mutation';first[0].offers[0].total=1;first[0].offers[0].raw.selectionEnabled=true;
  const second=await calendarRead(h);assert.equal(h.dbBodies.length,2,'Reopening the same month must not repeat successful DB reads');
  assert.equal(JSON.stringify(second),original);assert.equal(h.calls.length,0);assert.equal(h.nativeCalls.length,0);
+ assert.equal(parses,2,'parse each response once and never parse a cached window');
  assert.ok(second.flatMap(hotel=>hotel.offers).every(o=>o.cached&&o.raw.selectionEnabled===false&&o.total===1500000));
 });
 test('failed second calendar window stays an error and retry reuses the first window only',async()=>{
@@ -2308,6 +2382,10 @@ process.once('beforeExit',incomplete);
   pendingTest=name;
   await fn();
   console.log('PASS',name);
+ }
+ if(selectedBuild){
+  assert(pairedFixtures>0);
+  console.log('LIVE paired data and selected view fixtures',pairedFixtures);
  }
  console.log('SEARCH3_PROTOTYPE_INVENTORY_LIFECYCLE_OK',tests.length);
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>process.off('beforeExit',incomplete));

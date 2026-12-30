@@ -50,7 +50,7 @@ function page({storage,clock=100000,home=false,flags={search3Meals:'1'},start='1
     default:throw Error('Unexpected request '+url);
    }
   }};
- source.runInNewContext({window:root,URL,URLSearchParams,Date:{now:()=>clock}});
+ source.runInNewContext({window:root,URL,URLSearchParams,Date:{now:()=>clock,parse:Date.parse}});
  async function advance(to){
   await turn();
   for(;;){
@@ -113,6 +113,49 @@ async function repeatedVisits(){
  assert.deepEqual(plain(await confirmed(()=>assert.fail('duplicate read for filtered handoff'))),{ok:true,data});
  assert.equal(receiver('1').confirmedPlans,undefined);
  assert.equal(receiver(undefined).confirmedPlans,undefined);
+ // The public reader puts revision before plans and returns a flat envelope.
+ // Simulate a preloaded response, an HTTP cache hit, then the separate receiver.
+ const headers=(date=100000,age='0',policy='private, max-age=60')=>new Map([
+  ['date',new Date(date).toUTCString()],['age',age],['cache-control',policy]]);
+ async function publicVisit(clock,meta,fields={},branch=()=>{}){
+  const {revision,plans,...values}=plain(data);
+  const get=async()=>{await branch();return {...reply({ok:true,...values,revision,plans,...fields}),headers:meta};};
+  const h=page({home:true,clock,storage,get}),p=h.start.take();
+  assert.deepEqual(plain(await p.plans),{ok:true,data:{...data,...fields}});
+  await p.departures;await turn();h.check(meal,departures,countries);
+ }
+ local.clear();
+ await publicVisit(100100,headers());
+ assert.deepEqual([...local],[[key,'100000']]);
+ await publicVisit(159999,headers());
+ assert.equal(local.get(key),'100000','cached GET must not renew confirmation');
+ assert.deepEqual(plain(await confirmed(()=>assert.fail('GET to POST duplicated on receiving page'))),{ok:true,data});
+ await visit({clock:160000});
+ for(const meta of [undefined,null,headers(40000),headers(101000),headers(100000,'60'),
+    headers(100000,'-1'),headers(100000,'bogus'),headers(100000,'0','no-store'),new Map()]){
+  local.clear();await publicVisit(100000,meta);
+  assert(!local.has(key),'unverifiable or expired GET cannot grant a handoff');
+ }
+ local.clear();await publicVisit(100000,headers(99000,'54'));
+ assert.equal(local.get(key),'46000','respect the larger cache age');
+ await visit({clock:105999},false);
+ await visit({clock:106000});
+ // A changed result must supersede a previous stamp, including an older
+ // matching GET that arrives after the change in another tab.
+ for(const fields of [{revision:'a'.repeat(64)},{plans:rows.slice(1)}]){
+  local.clear();await publicVisit(100001,headers());
+  const release=hold(),late=publicVisit(100003,headers(),{},()=>release.wait);
+  await turn();await publicVisit(100004,headers(),fields);
+  assert(!local.has(key));
+  release.release();await late;
+  await visit({clock:100005});
+  await visit({clock:100006},false);
+ }
+ local.clear();
+ const fallback=page({home:true,storage,get:()=>({ok:false,status:404}),post});
+ assert.deepEqual(plain(await fallback.start.take().plans),{ok:true,data});
+ await turn();fallback.check(meal,old,departures,countries);
+ assert.equal(local.get(key),stamp);
  const first=await visit({clock:159999},false);
  first.data.plans[0].nameRu='mutated';
  await visit({clock:159999,home:true},false);

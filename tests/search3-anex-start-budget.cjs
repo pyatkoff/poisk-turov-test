@@ -7,13 +7,17 @@ const {fixture,trip}=require('./search3-visual-live-fixture.cjs');
 const source=fs.readFileSync(require.resolve('../v2/prototype-search/data.js'),'utf8');
 const gate=()=>{let open;const wait=new Promise(resolve=>{open=resolve;});return {wait,open};};
 
-async function setup(replaceRows=false){
+async function setup(replaceRows=false,initialTokenReply=null){
  const {json}=fixture(),log=[],saved=[],token=gate(),plans=gate(),done=gate();
  const fetch=async(url,options={})=>{
   const body=JSON.parse(options.body||'{}');
   const action=new URL(url,'https://fixture.invalid').searchParams.get('action')||body.action;
   if(action==='tv_token'){
    log.push(action);await token.wait;
+   if(initialTokenReply){
+    const {status,body}=initialTokenReply;initialTokenReply=null;
+    return {ok:false,status,text:async()=>body};
+   }
    return {ok:true,text:async()=>JSON.stringify({ok:true,provider:'tourvisor',csrf:'b'.repeat(64)})};
   }
   if(action==='tv_search'){
@@ -93,4 +97,30 @@ test('cancellation before or during session setup cannot launch supplier searche
  const stale=await setup(),cancelled=stale.start();
  stale.data.stop();stale.token.open();stale.plans.open();await cancelled;
  assert.deepEqual(stale.log,['loading','meals','tv_token','anex_plans'],'cancelled run cannot start a supplier');
+});
+
+test('a shared session rejected with 503 can recover only on a new explicit search',{timeout:5000},async()=>{
+ const h=await setup(false,{status:503,body:'{"ok":false}'});
+ const requests=()=>h.log.filter(action=>['tv_token','anex_search','tv_search'].includes(action));
+ const first=h.start(),second=h.start();
+ assert.deepEqual(requests(),['tv_token'],'overlapping searches share the pending token');
+ h.token.open();h.plans.open();await Promise.all([first,second]);
+ assert.deepEqual(requests(),['tv_token'],'no automatic retry or supplier call after rejection');
+ const retry=h.start(),latest=h.start();
+ await Promise.all([retry,latest]);
+ assert.deepEqual(requests(),['tv_token','tv_token','anex_search','tv_search'],'only the latest search launches both suppliers');
+ assert.equal((await h.done.wait).status,'complete');
+ await h.start();
+ assert.deepEqual(requests(),['tv_token','tv_token','anex_search','tv_search','anex_search','tv_search'],'reuse a successful token');
+ h.data.stop();
+});
+
+test('other token errors stay terminal, including ambiguous 503 replies',{timeout:5000},async()=>{
+ for(const [status,body] of [[503,'<html>'],[503,'null'],[503,'{}'],[503,'{"ok":true}'],
+    [503,'{"ok":false,"provider":"other"}'],[403,'{"ok":false}'],[429,'{"ok":false}']]){
+  const h=await setup(false,{status,body});
+  h.token.open();h.plans.open();await h.start();await h.start();
+  assert.deepEqual(h.log.filter(action=>['tv_token','anex_search','tv_search'].includes(action)),['tv_token'],status+' '+body);
+  h.data.stop();
+ }
 });

@@ -32,15 +32,21 @@ const icon = n => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${pa
 const hydrate = () => $$('[data-icon]').forEach(el=>{el.outerHTML=icon(el.dataset.icon)});
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Reuse presentation formatters across cards and calendar cells.
-const amountFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
-const calendarAmountFormatter=new Intl.NumberFormat('ru-RU',{useGrouping:false,minimumFractionDigits:1,maximumFractionDigits:1});
-const shortAmountFormatter=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
-const ratingFormatter=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1});
-const dayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'});
-const fullDayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
-const monthFormatter=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
-const departureDayFormatter=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'});
-const calendarMonthFormatter=new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'});
+const amountFormatter=lazyFormatter(Intl.NumberFormat,{maximumFractionDigits:2});
+const calendarAmountFormatter=lazyFormatter(Intl.NumberFormat,{useGrouping:false,minimumFractionDigits:1,maximumFractionDigits:1});
+const shortAmountFormatter=lazyFormatter(Intl.NumberFormat,{maximumFractionDigits:1});
+const ratingFormatter=lazyFormatter(Intl.NumberFormat,{minimumFractionDigits:1,maximumFractionDigits:1});
+const dayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'short',timeZone:'UTC'});
+const fullDayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const monthFormatter=lazyFormatter(Intl.DateTimeFormat,{month:'long',year:'numeric',timeZone:'UTC'});
+const departureDayFormatter=lazyFormatter(Intl.DateTimeFormat,{day:'numeric',month:'long',timeZone:'UTC'});
+const calendarMonthFormatter=lazyFormatter(Intl.DateTimeFormat,{month:'long',timeZone:'UTC'});
+// A clean form only needs the date range. Construct other ICU formatters
+// on first use and keep them for all subsequent calendar cells and cards.
+function lazyFormatter(Formatter,options){
+ let formatter;
+ return {format:value=>(formatter??=new Formatter('ru-RU',options)).format(value)};
+}
 const money = n => amountFormatter.format(Number(n))+' ₽';
 const shortAmount = (n,calendar=false) => calendar?(n>=1000000?String(Math.round(n/1000)):calendarAmountFormatter.format(n/1000)):shortAmountFormatter.format(n/1000);
 const shortMoney = n => shortAmount(n)+' тыс.';
@@ -104,6 +110,17 @@ const mealFilterLabel=meal=>displayMealLabel({meal});
 const mealFieldText=meals=>meals.map(meal=>requestPlaceholder(meal)?'Уточняется':meal).join(' · ');
 const roomLabel=o=>requestPlaceholder(o?.room)?'Номер уточняется':data.stayLabel?.(o,'room')||o?.room||'Номер уточняется';
 const matchesMeal=(o,labels)=>!labels.length||(data.live?labels.some(label=>Number.isSafeInteger(mealNames[label])&&mealNames[label]===o.mealPlanId):labels.includes(o.meal));
+// Keep src as the original for gallery identity, manual navigation and failure recovery.
+function previewSet(url,cover=false){
+ const key=data.catalog?.photoSets?.get(url);
+ if(typeof key!=='string'||!/^[a-f0-9]{32}$/.test(key))return '';
+ const base='/hotel-media-v1/'+key.slice(0,2)+'/'+key+'-';
+ return base+(cover?384:64)+'.webp 1x, '+base+(cover?768:128)+'.webp 2x';
+}
+function previewAttribute(url,cover){
+ const set=previewSet(url,cover);
+ return set?' srcset="'+set+'"':'';
+}
 const photoUrl=(h,i=recoveredCover(h)?.index??0)=>h.photos[i]||visualResource('assets/photo-unavailable.svg');
 const operatorAssets={'ANEX':'anex.svg','Coral Travel':'coral-travel.png','FUN&SUN':'fun-sun.svg','Библио-Глобус':'biblio-globus.svg','LOTI':'loti.png'};
 // The adapter keeps the original operator for offer identity. Only display real names.
@@ -253,7 +270,13 @@ function updateURL(){
 const generatedRootBindings=new WeakMap();
 // Bind exact, freshly generated markup to each live root. One observer per
 // container invalidates only roots edited outside this painter.
-function parseGeneratedRoot(markup){const template=document.createElement('template');template.innerHTML=markup;return template.content.firstElementChild;}
+function parseGeneratedRoot(markup,target=document.createElement('template')){
+ // Strip a rejected variant only at insertion. Keep the comparison markup
+ // unchanged so an identical update preserves the existing image and focus.
+ const failed=generatedRootBindings.failedSets;
+ target.innerHTML=failed?markup.replace(/ srcset="(\/hotel-media-v1\/[^"]+)"/g,(attr,set)=>failed.has(window.devicePixelRatio+set)?'':attr):markup;
+ return target.content?.firstElementChild;
+}
 function paintGeneratedRoots(container,entries,sameScope=true,field='id'){
  let binding=generatedRootBindings.get(container);
  if(!binding){
@@ -263,7 +286,7 @@ function paintGeneratedRoots(container,entries,sameScope=true,field='id'){
   binding={markup,dirty,mark,observer};generatedRootBindings.set(container,binding);
  }else binding.mark(binding.observer.takeRecords());
  const {markup:known,dirty,observer}=binding;
- if(!sameScope||!container.childElementCount){container.innerHTML=entries.map(entry=>entry.markup).join('');[...container.children].forEach((node,index)=>known.set(node,entries[index]?.markup));observer.takeRecords();return;}
+ if(!sameScope||!container.childElementCount){parseGeneratedRoot(entries.map(entry=>entry.markup).join(''),container);[...container.children].forEach((node,index)=>known.set(node,entries[index]?.markup));observer.takeRecords();return;}
  const keyed=new Map();for(const node of container.children){const key=field==='id'?node.id:field==='day'?node.dataset.date:node.dataset[field];if(key&&!keyed.has(key))keyed.set(key,node);}
  let cursor=container.firstChild;
  for(const entry of entries){
@@ -458,8 +481,10 @@ function syncQuickCategories(pending){
 // Deep links and saved selections must finish restoration before accepting edits.
 const emptyInitialForm=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3PublicEntry==='live'
  &&$('#search-form').hasAttribute('data-search3-empty')&&!location.search&&!location.hash&&!history.state;
-function updateSearchUI(){
- document.body.classList.toggle('form-visible',!$('#search-form').hidden);updateCompactSearch();const hydrationPending=!urlStateHydrated;
+function updateSearchUI(deferCompact=false){
+ document.body.classList.toggle('form-visible',!$('#search-form').hidden);
+ if(deferCompact)scheduleCompactSearch();else updateCompactSearch();
+ const hydrationPending=!urlStateHydrated;
  $('#search-form').setAttribute('aria-busy',String(hydrationPending&&!catalogError));
  $$('.intro [data-action="filters"],#search-form .field-button,#quick-stars button,#quick-meal,#quick-budget').forEach(control=>{
   const editable=emptyInitialForm&&!catalogError&&['guests','nights','dates','star','any-stars','budget'].includes(control.dataset.action);
@@ -590,7 +615,7 @@ if(window.ResizeObserver)new ResizeObserver(syncDestinationViewport).observe($('
 function homeDestinationWaitingForCatalogue(){
  return homeFormOnly&&!catalogReady&&Boolean(catalogDeparture);
 }
-function lookupDestination(){
+function lookupDestination(delay=0){
  const rawQuery=$('#destination-query').value,q=rawQuery.trim(),country=destinationChoice.country,generation=catalogLoadGeneration;
  const {status,requestQuery}=destinationLookup;
  if(!destinationCountryList&&!homeDestinationWaitingForCatalogue()&&(status==='loading'||status==='complete')
@@ -599,16 +624,15 @@ function lookupDestination(){
   destinationLookup.rawQuery=rawQuery;return;
  }
  destinationCountryList=false;cancelDestinationLookup();destinationResolvedQuery='';destinationHotelLimit=destinationHotelPageSize;$('#modal-body').scrollTop=0;
- if(homeDestinationWaitingForCatalogue()){renderDestination();return;}
- if(!countryNames[country]||q.length<2){renderDestination();return;}
+ if(homeDestinationWaitingForCatalogue()||!countryNames[country]||q.length<2){renderDestination();return;}
  const request=new AbortController();destinationRequest=request;destinationLookup={status:'loading',rows:[],requestQuery:q,rawQuery,country,generation};renderDestination();
  const current=()=>{const parent=modalHistory.at(-1),query=modalType==='destination'?$('#destination-query')?.value:modalType==='destination-replace'&&parent?.type==='destination'&&parent.route?.choice?.country===country?parent.route.query:null;return destinationRequest===request&&generation===catalogLoadGeneration&&destinationChoice?.country===country&&typeof query==='string'&&query.trim()===q;};
- const receive=rows=>{if(request.signal.aborted||!current())return;rows.forEach(h=>destinationHotels.set(h.id,h));destinationLookup={status:'complete',rows,query:normalizeSearch(q),requestQuery:q,rawQuery:destinationLookup.rawQuery,country,generation};};
+ const receive=rows=>{if(request.signal.aborted||!current())return;rows.forEach(h=>destinationHotels.set(h.id,h));destinationLookup={...destinationLookup,status:'complete',rows,query:normalizeSearch(q)};};
  destinationTimer=setTimeout(async()=>{const timeout=setTimeout(()=>request.abort(),15000);try{
   const rows=await data.lookupHotels(q,country,request.signal,rows=>{receive(rows);if(current()&&modalType==='destination')renderDestination();});receive(rows);
  }catch(error){if(!current())return;destinationLookup={status:'error',rows:[]};}
  finally{clearTimeout(timeout);if(current()&&modalType==='destination')renderDestination();}
- },180);
+ },delay);
 }
 function appliedDestination(){return {country:state.search.country,resorts:[...state.filters.resorts],hotelId:state.filters.hotelId,hotelIds:destinationIds(state.filters)};}
 const resortLoads=new Map();
@@ -733,7 +757,30 @@ function rankDestinationHotels(hotels,words){
  return ranked.map(item=>item.hotel);
 }
 function destinationHotelEntries(matches,start=0,limit=destinationHotelLimit){
- const ids=destinationIds(destinationChoice),entries=matches.slice(start,limit).map(h=>({id:'destination-hotel-'+h.id,markup:`<button id="destination-hotel-${h.id}" class="destination-row destination-hotel" data-action="destination-hotel" data-id="${h.id}" aria-pressed="${ids.includes(h.id)}"><span class="destination-hotel-photo" aria-hidden="true">${icon('image')}<span>Нет фото</span>${h.photos?.length?`<img class="destination-hotel-image" src="${esc(photoUrl(h))}" alt="" loading="lazy" decoding="async" width="64" height="64">`:''}</span><span class="destination-hotel-copy"><strong>${esc(h.name)}</strong><small>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</small>${hotelStarsHTML(h)}</span><span class="choice-check">${ids.includes(h.id)?icon('check'):''}</span></button>`}));
+ const ids=destinationIds(destinationChoice),entries=matches.slice(start,limit).map(h=>{
+  const url=h.photos?.length?photoUrl(h):'',set=url?previewAttribute(url):'';
+  const defer=!set&&/\.jpe?g(?:[?#]|$)/i.test(url)&&typeof IntersectionObserver==='function';
+  return {id:'destination-hotel-'+h.id,markup:`<button id="destination-hotel-${h.id}" class="destination-row destination-hotel" data-action="destination-hotel" data-id="${h.id}" aria-pressed="${ids.includes(h.id)}"><span class="destination-hotel-photo" aria-hidden="true">${icon('image')}<span>${defer?'':'Нет фото'}</span>${h.photos?.length?`<img class="destination-hotel-image"${set} ${defer?'fetchpriority="low" data-original':'src'}="${esc(url)}" alt="" loading="lazy" decoding="async" width="64" height="64">`:''}</span><span class="destination-hotel-copy"><strong>${esc(h.name)}</strong><small>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</small>${hotelStarsHTML(h)}</span><span class="choice-check">${ids.includes(h.id)?icon('check'):''}</span></button>`};
+ });
+ // An unindexed 64px suggestion can otherwise start a full hotel JPEG.
+ // Only load visible rows that survive typing, scrolling and closing the picker.
+ if(entries.some(e=>e.markup.includes(' data-original=')))queueMicrotask(()=>{
+  const observer=new IntersectionObserver(rows=>{
+   let delay=750;
+   for(const {target:img,isIntersecting} of rows){
+    clearTimeout(img.photoTimer);
+    if(!isIntersecting)continue;
+    img.photoTimer=setTimeout(()=>{
+     observer.unobserve(img);
+     if(img.isConnected&&img.closest('dialog[open]'))img.src=img.dataset.original;
+    },delay);
+    delay+=250;
+   }
+  });
+  for(const img of document.querySelectorAll('#destination-hotel-results img[data-original]')){
+   if(!img.hasAttribute('src')&&!img.observed){img.observed=true;observer.observe(img);}
+  }
+ });
  if(matches.length>limit)entries.push({id:'destination-more-hotels',markup:'<button id="destination-more-hotels" class="secondary destination-list-toggle" data-action="destination-more-hotels">Показать ещё отели</button>'});return entries;
 }
 function renderMoreDestinationHotels(){
@@ -743,32 +790,39 @@ function renderMoreDestinationHotels(){
  appendGeneratedRoots(section,destinationHotelEntries(destinationMatchItems,next,destinationHotelLimit),more);rememberUIRoute();return next;
 }
 function renderDestination(){
+ const queryField=$('#destination-query'),
+  scope=$('#destination-scope'),
+  countryContext=$('#destination-country-context'),
+  selection=$('#destination-selection'),
+  results=$('#destination-results'),
+  clearQuery=$('[data-action="clear-destination-query"]'),
+  summary=$('#destination-summary');
  const waiting=homeDestinationWaitingForCatalogue();
- $('#destination-query').disabled=waiting;
- $('#destination-scope').hidden=waiting;
+ queryField.disabled=waiting;
+ scope.hidden=waiting;
  if(waiting){
   destinationMatchItems=[];
-  $('[data-action="clear-destination-query"]').hidden=true;
-  $('#destination-country-context').replaceChildren();
-  $('#destination-selection').hidden=true;
-  $('#destination-results').innerHTML=catalogError
+  clearQuery.hidden=true;
+  countryContext.replaceChildren();
+  selection.hidden=true;
+  results.innerHTML=catalogError
    ? `<div class="destination-empty"><p>${esc(catalogError)}</p><button type="button" class="secondary" data-action="retry-countries">Повторить загрузку направлений</button></div>`
    : '<p role="status">Загружаем направления…</p>';
-  $('#destination-summary').textContent=catalogDeparture;
+  summary.textContent=catalogDeparture;
   $('.destination-apply-context').textContent='';
   $('[data-action="apply-destination"]').disabled=true;
   rememberUIRoute();
   return;
  }
- const root=$('#destination-selection').contains(document.activeElement)?$('#destination-selection'):$('#destination-country-context').contains(document.activeElement)?$('#destination-country-context'):$('#destination-results'),focus=focusReference(document.activeElement,root);
+ const root=selection.contains(document.activeElement)?selection:countryContext.contains(document.activeElement)?countryContext:results,focus=focusReference(document.activeElement,root);
  destinationMatchItems=[];
- const d=destinationChoice,q=normalizeSearch($('#destination-query').value),ids=destinationIds(d);
- $('#destination-query').setAttribute('aria-busy',String(destinationLookup.status==='loading'));
- $('[data-action="clear-destination-query"]').hidden=!q;
- $('#destination-scope').textContent='Отели — '+(countryNames[d.country]||'в выбранной стране')+' · страны и курорты можно выбрать по названию';
- $('#destination-country-context').innerHTML=`<div class="destination-current-country"><strong>${q.length>=2?'Отели: ':''}${esc(countryNames[d.country]||'Направление')}</strong><button class="text-button" data-action="destination-countries" aria-expanded="${destinationCountryList}">Изменить</button></div>`;
- $('#destination-selection').hidden=!ids.length&&!d.resorts.length;
- const selection=$('#destination-selection'),focused=selection.contains(document.activeElement)?document.activeElement:null;destinationSelectionExpanded=selection.open;selection.querySelector('summary').textContent='Выбрано: '+(ids.length?hotelCountText(ids.length):d.resorts.length+' '+(d.resorts.length===1?'курорт':d.resorts.length<5?'курорта':'курортов'));
+ const d=destinationChoice,q=normalizeSearch(queryField.value),ids=destinationIds(d);
+ queryField.setAttribute('aria-busy',String(destinationLookup.status==='loading'));
+ clearQuery.hidden=!q;
+ scope.textContent='Отели — '+(countryNames[d.country]||'в выбранной стране')+' · страны и курорты можно выбрать по названию';
+ countryContext.innerHTML=`<div class="destination-current-country"><strong>${q.length>=2?'Отели: ':''}${esc(countryNames[d.country]||'Направление')}</strong><button class="text-button" data-action="destination-countries" aria-expanded="${destinationCountryList}">Изменить</button></div>`;
+ selection.hidden=!ids.length&&!d.resorts.length;
+ const focused=selection.contains(document.activeElement)?document.activeElement:null;destinationSelectionExpanded=selection.open;selection.querySelector('summary').textContent='Выбрано: '+(ids.length?hotelCountText(ids.length):d.resorts.length+' '+(d.resorts.length===1?'курорт':d.resorts.length<5?'курорта':'курортов'));
  selection.querySelector('.destination-selected-resorts').innerHTML=`${ids.length?ids.map(id=>{const name=destinationHotel(id)?.name;return `<button data-action="destination-remove" data-id="${id}" aria-label="${esc(name?'Убрать отель '+name:'Убрать выбранный отель')}"><span>${esc(name||'Выбранный отель')}</span>${icon('x')}</button>`;}).join(''):d.resorts.map(r=>`<button data-action="destination-remove" data-value="${esc(r)}" aria-label="Убрать курорт ${esc(r)}"><span>${esc(r)}</span>${icon('x')}</button>`).join('')}`;selection.querySelector('.picker-caption').textContent=ids.length?'Любой из выбранных отелей':'Любой из выбранных курортов';
  if(focused&&!focused.isConnected)(focused.dataset.id?selection.querySelector('[data-id="'+focused.dataset.id+'"]'):selection.querySelector('[data-value="'+CSS.escape(focused.dataset.value||'')+'"]'))?.focus({preventScroll:true});
  let html='';const countryRows=Object.entries(countryNames).filter(([k,n])=>destinationCountryList||q&&normalizeSearch(n).includes(q)).sort((a,b)=>destinationOrder(a[1],b[1]));
@@ -777,7 +831,7 @@ function renderDestination(){
  const groups=resortGroups(q,d.country),visible=q||destinationResortsExpanded?groups:groups.filter((g,i)=>i<destinationResortPreviewLimit||[g.parent,...g.children].some(r=>d.resorts.includes(r.name)));
  if(visible.length&&!destinationCountryList)html+=`<section class="destination-section"><h3>Курорты${q?'':' · '+esc(countryNames[d.country])}</h3>${visible.map(({parent,children})=>`${resortChoiceHTML(parent,d.country,d.resorts,q?'Курорт · '+countryNames[parent.country]:'')}${children.filter(r=>q||d.resorts.includes(r.name)).map(r=>resortChoiceHTML(r,d.country,d.resorts,'Курорт · '+countryNames[r.country])).join('')}`).join('')}${!q&&groups.length>destinationResortPreviewLimit?`<button class="secondary destination-list-toggle" data-action="toggle-destination-resorts" aria-expanded="${destinationResortsExpanded}">${destinationResortsExpanded?'Свернуть список':'Все курорты ('+groups.length+')'}</button>`:''}</section>`;
  const currentRows=destinationLookup.status==='complete'&&destinationLookup.query===q&&destinationLookup.country===d.country?destinationLookup.rows.filter(h=>String(h.country)===String(d.country)):[];
- const words=normalizeHotelQuery(q).split(' ').filter(Boolean),matches=destinationMatchItems=q.length>=2&&!destinationCountryList?rankDestinationHotels([...new Map([...hotels,...destinationHotels.values(),...destinationLookup.rows].filter(h=>String(h.country)===String(d.country)&&matchesHotelQuery(h,q)).concat(currentRows).map(h=>[h.id,h])).values()],words):[];
+ const words=normalizeHotelQuery(q).split(' ').filter(Boolean),matches=destinationMatchItems=q.length>=2&&!destinationCountryList?rankDestinationHotels([...new Map([...hotels,...destinationHotels.values()].filter(h=>String(h.country)===String(d.country)&&matchesHotelQuery(h,q)).concat(currentRows).map(h=>[h.id,h])).values()],words):[];
  if(matches.length)html+='<section id="destination-hotel-results" class="destination-section"></section>';
  if(!q&&!destinationCountryList)html+='<p class="picker-caption">Для отеля введите название выше</p>';
  if(catalogReady&&data.live&&!destinationCountryList&&!Array.isArray(data.catalog.regions[d.country])){
@@ -785,10 +839,10 @@ function renderDestination(){
  }
  if(destinationLookup.status==='loading'&&!destinationCountryList)html+=`<p role="status">Ищем отели · ${esc(countryNames[d.country]||'выбранная страна')}…</p>`;
  if(destinationLookup.status==='error')html+='<div class="destination-empty" role="status"><p>Не удалось загрузить отели. Запрос и выбранное направление сохранены.</p><button class="secondary" data-action="retry-destination">Повторить</button></div>';
- $('#destination-results').innerHTML=html||'<div class="destination-empty" role="status"><h3>Совпадений нет</h3><p>Проверьте название или сократите запрос. Выбранное направление сохранено.</p><button class="text-button" data-action="clear-destination-query">Очистить запрос</button></div>';
+ results.innerHTML=html||'<div class="destination-empty" role="status"><h3>Совпадений нет</h3><p>Проверьте название или сократите запрос. Выбранное направление сохранено.</p><button class="text-button" data-action="clear-destination-query">Очистить запрос</button></div>';
  if(matches.length)paintGeneratedRoots($('#destination-hotel-results'),[{id:'destination-hotels-heading',markup:`<h3 id="destination-hotels-heading">Отели · ${matches.length} в списке</h3>`},...destinationHotelEntries(matches)],false);
  restoreFocus(focus,null,root);
- $('#destination-summary').textContent=ids.length>1?`${countryNames[d.country]} · ${hotelCountText(ids.length)}`:destinationLabel(d,true);$('.destination-apply-context').textContent=ids.length?'Любой из выбранных отелей':d.resorts.length?'Любой из выбранных курортов':'Все курорты и отели страны';const apply=$('[data-action="apply-destination"]');apply.textContent=ids.length===1?'Выбрать отель':ids.length?'Выбрать отели ('+ids.length+')':d.resorts.length?'Выбрать курорты':'Выбрать страну';apply.disabled=!catalogReady||!countryNames[d.country];rememberUIRoute();
+ summary.textContent=ids.length>1?`${countryNames[d.country]} · ${hotelCountText(ids.length)}`:destinationLabel(d,true);$('.destination-apply-context').textContent=ids.length?'Любой из выбранных отелей':d.resorts.length?'Любой из выбранных курортов':'Все курорты и отели страны';const apply=$('[data-action="apply-destination"]');apply.textContent=ids.length===1?'Выбрать отель':ids.length?'Выбрать отели ('+ids.length+')':d.resorts.length?'Выбрать курорты':'Выбрать страну';apply.disabled=!catalogReady||!countryNames[d.country];rememberUIRoute();
 }
 function updateNav(){
  $('#favorites-results').hidden=!optionalShortlistEnabled||!state.favorites.length;$('#favorites-results-count').textContent=state.favorites.length;
@@ -1179,10 +1233,21 @@ function resultCalendarSnapshot(request,snapshot){
 }
 function loadResultCalendar(){
  if(!catalogReady||!state.hasSearched)return;
- const s=structuredClone(state.search),f=state.filters,filters=structuredClone(f);
- const key=JSON.stringify([s,filters]);if(resultCalendar.key===key)return;
+ const key=JSON.stringify([state.search,state.filters]);if(resultCalendar.key===key)return;
+ const s=structuredClone(state.search),filters=structuredClone(state.filters);
  resultCalendar.controller?.abort();const request={key,search:s,filters,hotels:[],observations:[],basePrices:[],remotePrices:[],observationPrices:[],phase:'loading',controller:new AbortController()};resultCalendar=request;
- const show=snapshot=>{if(resultCalendar!==request)return;resultCalendarSnapshot(request,snapshot);renderCalendarStrip(renderedResultItems,true);};
+ // Each update includes earlier rows. Only the latest snapshot can paint
+ // this frame, and the final reply supersedes any queued progress.
+ let pending;
+ const show=snapshot=>{
+  if(resultCalendar!==request)return;
+  if(!pending)requestAnimationFrame(()=>{
+   const latest=pending;pending=null;
+   if(resultCalendar!==request||request.phase!=='loading'||request.controller.signal.aborted)return;
+   resultCalendarSnapshot(request,latest);renderCalendarStrip(renderedResultItems,true);
+  });
+  pending=snapshot;
+ };
  const read=()=>data.calendarPrices(s,s.from,s.to,request.controller.signal,filters,show);
  const prices=needsResortCatalog({country:s.country,resorts:filters.resorts})?loadResorts(s.country).then(()=>resultCalendar===request?read():null):read();
  prices.then(snapshot=>{
@@ -1580,7 +1645,7 @@ function cardHTML({hotel:h,offers,rating=ratingValue(h)},priorityPhoto=false){
  const currentHTML=currentCardSelectionHTML(h,offers);
  const multiplePhotos=h.photos.length>1,previewPhotos=multiplePhotos?h.photos.slice(0,h.photos.length>4?3:4):[];
  const photoIndex=Math.min(state.photoIndexes[h.id]||0,Math.max(0,h.photos.length-1)),popularityBadge=popularity?.badge(h)||'',shortlistActions=optionalShortlistEnabled?`<button class="favorite-button ${state.favorites.includes(h.id)?'active':''}" data-action="favorite" data-id="${h.id}" aria-pressed="${state.favorites.includes(h.id)}" aria-label="${state.favorites.includes(h.id)?'Убрать из избранного':'В избранное'}: ${hotelName}">${icon('heart')}</button>`:'';return `<article class="hotel-card${h.photos.length?'':' no-hotel-photo'}" id="hotel-${h.id}" data-hotel-id="${h.id}">${currentHTML}
- <div class="hotel-photos ${h.photos.length?'':'photo-unavailable'}"><div class="hotel-image-wrap"><span class="photo-missing-label" role="status">${icon('image')}${h.photos.length?'Фото не загрузилось':'Нет фотографий'}</span><button class="hotel-image-button" data-action="gallery" data-id="${h.id}" ${h.photos.length?'':'disabled'} aria-label="${multiplePhotos?'Открыть фотографии':h.photos.length?'Увеличить фото':'Фото пока недоступны:'} ${hotelName}"><img class="hotel-image" src="${esc(photoUrl(h,photoIndex))}" alt="Фото отеля ${hotelName}" loading="${priorityPhoto?'eager':'lazy'}"${priorityPhoto?' fetchpriority="high"':''} width="700" height="500"><span class="photo-count"${multiplePhotos?'':' hidden'}>${icon('image')} <span class="photo-index">${h.photos.length?photoIndex+1:0}</span> / ${h.photos.length}</span></button>${shortlistActions}${multiplePhotos?`<button class="card-photo-arrow prev" data-action="card-photo" data-id="${h.id}" data-dir="-1" aria-label="Предыдущее фото ${hotelName}">${icon('back')}</button><button class="card-photo-arrow next" data-action="card-photo" data-id="${h.id}" data-dir="1" aria-label="Следующее фото ${hotelName}">${icon('arrow')}</button>`:''}</div><div class="card-thumbs"${multiplePhotos?'':' hidden'}>${previewPhotos.map((p,i)=>`<button class="card-thumb ${photoIndex===i?'active':''}" data-action="card-photo-index" data-id="${h.id}" data-value="${i}" aria-label="Показать фото ${i+1} отеля ${hotelName}" aria-pressed="${photoIndex===i}">${icon('image')}<img src="${esc(p)}" alt="" loading="lazy"${priorityPhoto?' fetchpriority="low"':''} width="150" height="100"></button>`).join('')}${h.photos.length>4?`<button class="card-more-photos" data-action="gallery" data-id="${h.id}" aria-label="Все ${h.photos.length} фотографий отеля ${hotelName}">${icon('image')}<span>Все ${h.photos.length}</span></button>`:''}</div></div>
+ <div class="hotel-photos ${h.photos.length?'':'photo-unavailable'}"><div class="hotel-image-wrap"><span class="photo-missing-label" role="status">${icon('image')}${h.photos.length?'Фото не загрузилось':'Нет фотографий'}</span><button class="hotel-image-button" data-action="gallery" data-id="${h.id}" ${h.photos.length?'':'disabled'} aria-label="${multiplePhotos?'Открыть фотографии':h.photos.length?'Увеличить фото':'Фото пока недоступны:'} ${hotelName}"><img class="hotel-image"${previewAttribute(photoUrl(h,photoIndex),true)} src="${esc(photoUrl(h,photoIndex))}" alt="Фото отеля ${hotelName}" loading="${priorityPhoto?'eager':'lazy'}"${priorityPhoto?' fetchpriority="high"':''} width="700" height="500"><span class="photo-count"${multiplePhotos?'':' hidden'}>${icon('image')} <span class="photo-index">${h.photos.length?photoIndex+1:0}</span> / ${h.photos.length}</span></button>${shortlistActions}${multiplePhotos?`<button class="card-photo-arrow prev" data-action="card-photo" data-id="${h.id}" data-dir="-1" aria-label="Предыдущее фото ${hotelName}">${icon('back')}</button><button class="card-photo-arrow next" data-action="card-photo" data-id="${h.id}" data-dir="1" aria-label="Следующее фото ${hotelName}">${icon('arrow')}</button>`:''}</div><div class="card-thumbs"${multiplePhotos?'':' hidden'}>${previewPhotos.map((p,i)=>`<button class="card-thumb ${photoIndex===i?'active':''}" data-action="card-photo-index" data-id="${h.id}" data-value="${i}" aria-label="Показать фото ${i+1} отеля ${hotelName}" aria-pressed="${photoIndex===i}">${icon('image')}<img${previewAttribute(p)} src="${esc(p)}" alt="" loading="lazy"${priorityPhoto?' fetchpriority="low"':''} width="150" height="100"></button>`).join('')}${h.photos.length>4?`<button class="card-more-photos" data-action="gallery" data-id="${h.id}" aria-label="Все ${h.photos.length} фотографий отеля ${hotelName}">${icon('image')}<span>Все ${h.photos.length}</span></button>`:''}</div></div>
  <div class="hotel-info-top"><div>${popularityBadge?`<span class="hotel-popularity-badge" title="Входит в TOP500 продаваемых отелей">${esc(popularityBadge)}</span>`:'' }<h3><button data-action="hotel-details" data-id="${h.id}" title="${hotelName}" aria-label="Об отеле: ${hotelName}"><span class="hotel-card-name">${hotelName}</span>${icon('arrow')}</button></h3><div class="hotel-card-meta">${hotelStarsHTML(h)}<div class="hotel-location">${icon('pin')}<span>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</span></div></div></div>${rating!==null?`<div class="rating-block" aria-label="Оценка гостей ${ratingLabel} из 5"><strong>${ratingLabel}<small>/ 5</small></strong><span>${rating>=4.5?'Отлично':'Оценка гостей'}</span></div>`:''}</div>
  ${matchFacts}<div class="hotel-price ${o.total>=1000000?'price-wide':''}"><div class="starting-price"><span>${unconfirmedInfant?'Цена из поиска за '+guestsText(o):o.cached?'За '+guestsText(o):'За '+guestsText(o)+' · весь тур'}</span>${unconfirmedInfant?'':'<span class="listing-price-label">Цена в поиске</span>'}${offers.some(offer=>offer.total>o.total)?'<small class="starting-from">от</small> ':''}<strong>${priceText}</strong></div><p class="price-trip-summary"><span class="listing-dates"><time datetime="${esc(o.day)}">${departureText}</time> → <time datetime="${esc(o.returnDay)}">${returnText}</time> · ${stayText} · </span>${mealText}</p><span class="fuel-note">${icon('info')} ${unconfirmedInfant?'ANEX пока не подтвердил, входит ли доплата за младенца':cardPriceNote(o)}</span><button class="primary" data-action="offer" data-card-entry="true" data-key="${esc(o.key)}" aria-label="${cardEntryLabel}: ${hotelName}, ${priceText}, ${departureText}, ${stayText}, ${mealText}"><span>${cardEntryLabel}</span></button></div>
  ${offers.length>1?`<div class="hotel-more has-variants"><button class="text-button card-all-offers" data-action="all-offers" data-id="${h.id}" aria-label="Туры списком: ${hotelName}, ${offerCountText(offers.length)}">Туры списком (${offers.length}) ${icon('arrow')}</button></div>`:''}${matchFacts?'':`<div class="hotel-facts">${hotelHighlightsHTML(h)}</div>`}${minimumOfferSummary(o,departureText,returnText,stayText)}</article>`;}
@@ -1896,7 +1961,7 @@ function renderHotelDetails(pendingOwner=null,reveal=null){
  const refreshContent=async()=>{
   let target,source;
   try{
-   if(!await data.refreshHotelContent([view.id])||!sameView())return;
+   if(!await data.refreshHotelContent([view.id],hotels.find(h=>h.id===view.id)?.raw)||!sameView())return;
    if(!current()&&!(modalType==='gallery'&&gallery.id===view.id&&modalHistory.at(-1)?.type==='hotel-details'))return;
    target=hotels.find(h=>h.id===view.id);source=target&&data.hotelPresentation?.(target.raw,state.search);
   }catch{return;}
@@ -2000,7 +2065,9 @@ function setCardPhotoIndex(image,h,index,failed=null){
  photos.querySelectorAll('.card-thumb').forEach((el,i)=>{
   el.classList.toggle('active',i===index);el.setAttribute('aria-pressed',String(i===index));
  });
- image.src=photoUrl(h,index);
+ const url=photoUrl(h,index),set=previewSet(url,true);
+ if(set)image.srcset=set;else image.removeAttribute('srcset');
+ image.src=url;
  if(image.complete&&image.naturalWidth>0)showCardPhoto(image);
 }
 function tryCardCover(image,photos){
@@ -2022,7 +2089,11 @@ function tryCardCover(image,photos){
 }
 // An image load or error is local UI state. Keep it across identical batches,
 // while preserving earlier edits from other owners for the normal repaint.
-function updateCardPhotoState(image,update){
+function updateCardPhotoState(image,update,rejected){
+ if(rejected){
+  const failed=generatedRootBindings.failedSets??=new Set();
+  if(failed.size<64)failed.add(window.devicePixelRatio+rejected);
+ }
  const binding=generatedRootBindings.get(image.closest('#cards'));
  if(!binding){update();return;}
  binding.mark(binding.observer.takeRecords());
@@ -2121,7 +2192,7 @@ function renderResultCards(items,{selectionOnly=false,reuseFilteredCards=false}=
  const prioritizePhoto=items[0]?.hotel.photos?.length>1&&innerWidth>760;
  if(prioritizePhoto||cards.classList.contains('lead-photo-pending'))cards.classList.toggle('lead-photo-pending',prioritizePhoto);
  const entries=items.slice(0,renderedCardLimit).map((item,index)=>{
-  const priorityPhoto=index===0&&prioritizePhoto;
+  const priorityPhoto=index===0&&!!item.hotel.photos?.length;
   return {id:`hotel-${item.hotel.id}`,markup:priorityPhoto?cardHTML(item,true):cardHTML(item)};
  });
  if(!items.length){
@@ -3046,7 +3117,11 @@ function renderGallery(retry=false){
    thumb.onload=()=>{thumb.hidden=false;describe();};
    thumb.onerror=()=>{thumb.hidden=true;describe();};
    describe();
-   if(!buttons.delete(src))thumb.setAttribute('src',src);
+   if(!buttons.delete(src)){
+    const set=previewSet(src);
+    if(set)thumb.srcset=set;
+    thumb.setAttribute('src',src);
+   }
    if(strip.children[i]!==button)strip.insertBefore(button,strip.children[i]||null);
   });
   while(strip.children.length>sources.length)strip.lastElementChild.remove();
@@ -5039,9 +5114,11 @@ function commitSearchDraft(){
  return {};
 }
 function focusSubmittedResults(){
+ // Share the pre-scroll measurement with the loading view and early batches.
+ scheduleCompactSearch();
  requestAnimationFrame(()=>{
   if(!$('#search-form').hidden)return;
-  updateCompactSearch();$('#results').scrollIntoView({behavior:'instant',block:'start'});$('#results').focus({preventScroll:true});
+  $('#results').scrollIntoView({behavior:'instant',block:'start'});$('#results').focus({preventScroll:true});
  });
 }
 function applyInventoryStatus(response,event){
@@ -5105,7 +5182,10 @@ const searchLifecycle=(window.AnyTourPublicBootstrapV1?.attachLifecycle||window.
   if(event?.type==='results'&&modalType==='gallery')renderGallery();
  },
  afterStart(response){
-  if(renderedSearchStatus?.response!==response){renderResults(data.live?mobileRunOptions(response):undefined);updateSearchUI();}
+  if(renderedSearchStatus?.response!==response){
+   const options=data.live?mobileRunOptions(response):undefined;
+   renderResults(options);updateSearchUI(options?.deferFilterPanel);
+  }
   window.AnyTourPublicAnalyticsV1?.start(response,{searchId:data.searchId,resultsCount:hotels.length});
  },
  afterFailure(error,response){renderResults();updateSearchUI();window.AnyTourPublicAnalyticsV1?.failure(error,response,{searchId:data.searchId,resultsCount:hotels.length});},
@@ -5162,7 +5242,7 @@ function handlePartyMealChange(t){
  if(t.dataset.childAge!==undefined){guestDraft.ages[+t.dataset.childAge]=t.value===''?null:+t.value;if(t.value!==''){t.removeAttribute('aria-invalid');t.removeAttribute('aria-describedby');}if(guestDraft.ages.every(a=>a!==null))$('#guest-error').textContent='';updateGuestSelection();rememberUIRoute();}
  if(t.hasAttribute('data-meal-choice')){if(!t.value)mealDraft=[];else{mealDraft=t.checked?[...new Set([...mealDraft,t.value])]:mealDraft.filter(v=>v!==t.value)}$$('[data-meal-choice]').forEach(c=>c.checked=c.value?mealDraft.includes(c.value):!mealDraft.length);updateMealPicker();rememberUIRoute()}
 }
-function handleBudgetMealDestinationInput(e){if(!homeFormOnly&&['min-price','max-price'].includes(e.target.id))editFilterBudget();if(e.target.id==='budget-min'||e.target.id==='budget-max'){updateBudgetPreview();rememberUIRoute()}if(e.target.id==='meal-query'){updateMealPicker(null,true);rememberUIRoute()}if(e.target.id==='destination-query')lookupDestination();}
+function handleBudgetMealDestinationInput(e){if(!homeFormOnly&&['min-price','max-price'].includes(e.target.id))editFilterBudget();if(e.target.id==='budget-min'||e.target.id==='budget-max'){updateBudgetPreview();rememberUIRoute()}if(e.target.id==='meal-query'){updateMealPicker(null,true);rememberUIRoute()}if(e.target.id==='destination-query')lookupDestination(e.inputType==='insertFromPaste'?0:100);}
 function handleResultFilterInput(e){if(e.target.id==='hotel-query'){editingFilterModel().filters.q=e.target.value;$('.clear-hotel-query').hidden=!e.target.value;filterEdited()}if(e.target.id==='price-range'){const f=editingFilterModel().filters;f.max=Number(e.target.value)>=Number(e.target.max)?null:Number(e.target.value);if(f.max!==null)f.max=Math.max(f.min,f.max);syncBudgetControls(f);filterEdited()}}
 function handleSearchParameterAction(action,b,id){
  switch(action){
@@ -5663,6 +5743,13 @@ if(!homeFormOnly)document.addEventListener('load',event=>{const img=event.target
 document.addEventListener('error',event=>{
  const img=event.target;
  if(img.tagName!=='IMG'||!img.isConnected)return;
+ if(img.hasAttribute('srcset')&&img.srcset.startsWith('/hotel-media-v1/')){
+  // Try the original once before normal cover recovery or a missing-photo label.
+  const restore=()=>img.removeAttribute('srcset');
+  // Picker images can fail before the lazy result module has mounted.
+  if(homeFormOnly||!img.closest('#cards'))restore();else updateCardPhotoState(img,restore,img.srcset);
+  event.stopPropagation();return;
+ }
  if(img.classList.contains('destination-hotel-image')){img.hidden=true;return;}
  if(homeFormOnly)return;
  const parent=img.parentElement;
@@ -5710,9 +5797,14 @@ if(homeFormOnly)addEventListener('pageshow',event=>{
  state.hasSearched=false;updateSearchUI();
 });
 // The trip bar follows this document's viewport, including in the responsive preview.
-function updateCompactSearch(){
+function updateCompactSearch(measure=false){
  const bar=$('#compact-search'),rootStyle=document.documentElement.style;
  if(homeFormOnly){bar.hidden=true;rootStyle.removeProperty('--compact-search-clearance');return;}
+ // Boot and catalogue hydration can rewrite the same empty form before
+ // paint. Measure its hidden bar once in the existing scroll/resize frame.
+ if(!measure&&emptyInitialForm&&!state.hasSearched&&bar.hidden&&!location.search&&!location.hash&&!history.state){
+  scheduleCompactSearch();return;
+ }
  const mobileResults=innerWidth<=760&&state.hasSearched&&$('#search-form').hidden&&!searchEditSession;
  document.body.classList.toggle('mobile-results',mobileResults);
  bar.hidden=!mobileResults&&$('#search').getBoundingClientRect().bottom>88;
@@ -5724,7 +5816,7 @@ function updateCompactSearch(){
  else rootStyle.setProperty('--compact-search-clearance',(bar.offsetHeight+8)+'px');
 }
 function scheduleCompactSearch(){
- if(!compactSearchFrame)compactSearchFrame=requestAnimationFrame(()=>{compactSearchFrame=0;updateCompactSearch();});
+ if(!compactSearchFrame)compactSearchFrame=requestAnimationFrame(()=>{compactSearchFrame=0;updateCompactSearch(true);});
 }
 if(!homeFormOnly){
 addEventListener('scroll',scheduleCompactSearch,{passive:true});

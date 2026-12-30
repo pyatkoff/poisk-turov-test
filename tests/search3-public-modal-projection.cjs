@@ -35,7 +35,7 @@ assert.throws(()=>vm.runInNewContext(probe,{$:()=>({})}),/LIVE form mismatch/);
 
 const assets=path.resolve(process.argv[2]||'v2','visual-search');
 const app=name=>read(path.join(assets,name));
-const full=app('app.js'),initial=app('public-app-v1.js'),contact=app('tour-view-v2.js');
+const full=app('app.js'),initial=app('public-app-v1.js'),contact=app('tour-view-v3.js');
 const inline=['data-inline-child-age','inline-adults','search-form-next'];
 for(const name of inline)assert(full.includes(name),'full preview keeps '+name);
 for(const file of ['entry-app-v1.js','public-app-v1.js','home-form-v1.js','search-form-v1.js']){

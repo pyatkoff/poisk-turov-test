@@ -329,3 +329,32 @@ The same canonical hotel catalogue supplies available thumbnails, stable own IDs
 The mobile picker uses the visual viewport height above an open keyboard, with a compact header, three visible fixture rows and an accessible confirmation action. Chromium checks at 390/768/1280 include a simulated keyboard and viewport pan; these are not physical iPhone/Safari acceptance. Query errors, retry, draft cancel/Forward, 8+2 pagination, current-country cache and verified hotel ID submission are covered with fictional responses and no live supplier or lead HTTP.
 
 Passive history recovery also retains every bounded exact hotel draft ID while canonical metadata is pending or missing. Open-picker reload and Forward keep selection chips and the two-hotel Apply action; known foreign-country metadata is rejected. Pending country identity cannot enable Apply. Apply keeps unresolved IDs but the existing search gate still blocks supplier submission until every verified link is present.
+
+### Optional local hotel images
+
+The only input to the media builder is an approved list of exact canonical
+Tourvisor JPEG URLs (a JSON array) and a trusted, read-only snapshot with
+files named by SHA-256 of the UTF-8 URL plus `.jpg`. Use a separate offline
+build environment with Node 24 and `sharp@0.35.5` on its module path.
+From the repository root, choose a new output directory outside the web root.
+
+```sh
+node scripts/build/search3_hotel_media.cjs urls.json cache staging/hotel-media-v1
+node --test tests/search3-hotel-media.cjs
+```
+
+Missing originals are counted and skipped. A failed build must never be
+installed. No page or builder requests additional supplier images. Publish
+the WebP files under `/hotel-media-v1/` before atomically updating the
+two-hex-digit JSON indexes there. Keep prior content-addressed WebPs during
+rollbacks. Restrict HTTP access to WebPs alone. The PHP readers use local
+indexes only. Keep the helper alongside each matching canonical and LOCAL
+reader under `/_preview/search3-{local,next}-candidate/data/`. Build matching
+public live assets with the live candidate compiler. Never substitute the
+live-only adapter for review or offline assets.
+
+The optional top-level `photoSets` map carries original URL to digest hints
+outside hotel records and revisions. The application uses 64/128 px cropped
+picker and strip images and 384/768 px proportional covers. Missing indexes
+leave the original URLs untouched. Unsupported or failed variants fall back
+to the original once. The full gallery always uses the source images.

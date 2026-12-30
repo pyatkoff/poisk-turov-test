@@ -10,6 +10,18 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const sha=data=>require('node:crypto').createHash('sha256').update(data).digest('hex');
 
+// Offline only. Different deflate buffer sizes change block boundaries.
+// Keep the original stream on ties.
+function smallestGzip(raw){
+ let best=zlib.gzipSync(raw,{level:9});
+ if(raw.length>=8192){
+  for(const memLevel of [6,7,9]){
+   const candidate=zlib.gzipSync(raw,{level:9,memLevel});
+   if(candidate.length<best.length)best=candidate;
+  }
+ }
+ return best;
+}
 function prepare(input,output){
  const root=fs.realpathSync(input);
  const dest=path.join(fs.realpathSync(path.dirname(output)),path.basename(output));
@@ -41,7 +53,7 @@ function prepare(input,output){
  // Write the inventory last so an interrupted run cannot look complete.
  fs.mkdirSync(dest);
  for(const [name,raw] of assets){
-  const gz=zlib.gzipSync(raw,{level:9});
+  const gz=smallestGzip(raw);
   const br=zlib.brotliCompressSync(raw,{params:{
    [zlib.constants.BROTLI_PARAM_MODE]:zlib.constants.BROTLI_MODE_TEXT,
    [zlib.constants.BROTLI_PARAM_QUALITY]:11,
@@ -61,7 +73,7 @@ function prepare(input,output){
  fs.writeFileSync(path.join(dest,'variants.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});
  return receipt;
 }
-module.exports={prepare};
+module.exports={prepare,smallestGzip};
 if(require.main===module){
  assert.equal(process.argv.length,4,'expected PACKAGE NEW_DIRECTORY');
  const info=prepare(process.argv[2],process.argv[3]);

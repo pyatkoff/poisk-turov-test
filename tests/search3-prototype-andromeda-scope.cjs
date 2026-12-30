@@ -59,7 +59,7 @@ async function runCase({brokenIdentity=false}={}){
   vm.runInContext(fs.readFileSync(path.join(rootDir,'v2/prototype-search/data.js'),'utf8'),sandbox,{filename:'prototype-search/data.js'});
   const data=win.AnyTourPrototypeData;
   data.catalog.departures.push({id:1,name:'Москва'});
-  data.catalog.countries.push({id:4,name:'Турция'});
+  data.catalog.countries.push({id:4,name:'Турция',tourvisorIds:['4']});
   await data.search(structuredClone(trip),event=>events.push(event));
   await flush();
   data.stop();

@@ -14,26 +14,33 @@ function inline(source){
 function ranges(base,full){
  // Offsets and slices both use JS strings. Short matches cost more than
  // leaving the declarations to gzip. Bound the work on repetitive input.
- const width=84,lookup=new Map(),parts=[];
+ const width=80,lookup=new Map(),parts=[];
  for(let i=0;i<=base.length-width;i++){
   const key=base.slice(i,i+width);
   if(!lookup.has(key))lookup.set(key,i);
  }
- let start=0;
+ // Encode signed distances from the end of the preceding base slice.
+ // Consecutive rules are usually nearby, even when the cascade reorders them.
+ let start=0,previous=0;
  for(let j=0;j<=full.length-width;){
   const pos=lookup.get(full.slice(j,j+width));
   if(pos===undefined){j++;continue;}
   let n=width;
   while(pos+n<base.length&&base[pos+n]===full[j+n])n++;
-  parts.push(full.slice(start,j),pos,pos+n);
+  parts.push(full.slice(start,j),pos-previous,n);
+  previous=pos+n;
   j+=n;start=j;
  }
  parts.push(full.slice(start));
  return parts;
 }
 function restore(base,parts){
- let text=parts[0];
- for(let i=1;i<parts.length;i+=3)text+=base.slice(parts[i],parts[i+1])+parts[i+2];
+ let text=parts[0],end=0;
+ for(let i=1;i<parts.length;i+=3){
+  const start=end+parts[i];
+  end=start+parts[i+1];
+  text+=base.slice(start,end)+parts[i+2];
+ }
  return text;
 }
 function compileStyles(entry,form,mobile,styles,controls){

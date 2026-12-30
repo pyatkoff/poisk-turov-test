@@ -13,9 +13,18 @@
   const calendarWindows=new Map(),CALENDAR_REUSE_MS=30000,CALENDAR_CACHE_BYTES=4*1024*1024;
   let calendarWindowBytes=0,calendarVersion=0;
   let generation = searchGenerationSeed(), searchId = 0, timer = null, notify = () => {}, raw = [], context = null, searchParams = null, activeSearch = null, activeVerification = null, currentSupplierScope = null;
-  const owner = root.Search3CanonicalProfilesV1.create(() => publish());
-  const localContents=new Map(),localContentReads=new Map(),localContentAttempted=new Set();
-  const localContentQueue=[];let localContentWorkers=0;
+  const owner = root.Search3CanonicalProfilesV1.create(() => publish(),rememberPhotos);
+  // The lookup belongs to image URLs, never a hotel ID, price or profile revision.
+  function rememberPhotos({photoSets}){
+    if(!photoSets)return;
+    const cache=catalog.photoSets??=new Map();
+    for(const url of Object.keys(photoSets)){
+      if(cache.size>=1024)cache.delete(cache.keys().next().value);
+      cache.set(url,photoSets[url]);
+    }
+  }
+  const localContents=new Map(),localContentReads=new Map(),localContentAttempted=new Map();
+  const localContentQueue=[],localContentControllers=new Set();let localContentWorkers=0;
   const contentFields=['name','country','region','subRegion','category','rating','description','primaryImage','images','photoDetails','hotelInformation','descriptionSections','coordinates','address','place','build','repair','square'];
   async function readRoomLayouts(ids){
     const requested=[...new Set(ids)].filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,30);
@@ -44,16 +53,30 @@
     return path.startsWith('/_preview/search3-next-candidate/')? '/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php'
       :path.startsWith(local)?local+'data/local-tv-catalog-read-v1.php':null;
   }
-  async function refreshHotelContent(ids){
+  async function refreshHotelContent(ids,displayed=null){
+    // Only the first room opening can reuse a just-published result profile.
+    // Explicit reads, missing IDs and failures always go back to the reader.
+    if(displayed&&ids.length===1){
+      const id=ids[0],stamp=localContentAttempted.get(id),saved=localContents.get(id),age=Date.now()-stamp;
+      if(stamp&&age>=0&&age<3000&&Number(displayed.anytourHotelId||displayed.id)===id
+        &&saved&&displayed.localHotelId===saved.localHotelId&&displayed.localContentRevision===saved.localContentRevision){
+        localContentAttempted.set(id,0);
+        return false;
+      }
+    }
+    return readHotelContent(ids);
+  }
+  async function readHotelContent(ids,automatic=false){
     const target=localContentEndpoint();if(!target)return false;
     const wanted=[...new Set(ids)].filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,100);
     if(!wanted.length)return false;
     const epoch=generation,pending=new Set();
-    const requested=wanted.filter(id=>{const task=localContentReads.get(epoch+':'+id);if(task)pending.add(task);return !task;});
-    // A result batch and an explicit hotel read share only their pending IDs.
+    const requested=wanted.filter(id=>{const task=localContentReads.get(id);if(task)pending.add(task);return !task;});
+    for(const id of requested)if(localContentAttempted.get(id))localContentAttempted.set(id,0);
     const task=requested.length?(async()=>{
       const query=new URLSearchParams();requested.forEach(id=>query.append('oldLocalHotelIds[]',String(id)));
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+      localContentControllers.add(controller);
       try{
         const response=await fetch(target+'?'+query,{credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'application/json'}});
         if(!response.ok)return [];
@@ -79,24 +102,29 @@
         }
         for(const id of payload.missingIds){if(!requested.includes(id)||seen.has(id))throw new Error('Invalid missing LOCAL content');seen.add(id);}
         if(seen.size!==requested.length||new Set(payload.links.map(link=>link.tourvisorHotelId)).size!==items.size)throw new Error('Incomplete LOCAL response');
-        updates.forEach((content,id)=>localContents.set(id,content));return [...updates.keys()];
-      }catch{return [];}finally{clearTimeout(timeout);}
-    })().finally(()=>{for(const id of requested){const key=epoch+':'+id;if(localContentReads.get(key)===task)localContentReads.delete(key);}}):Promise.resolve([]);
-    requested.forEach(id=>localContentReads.set(epoch+':'+id,task));pending.add(task);
+        rememberPhotos(payload);
+        updates.forEach((content,id)=>{
+          localContents.set(id,content);
+          if(automatic)localContentAttempted.set(id,Date.now());
+        });
+        return [...updates.keys()];
+      }catch{return [];}finally{localContentControllers.delete(controller);clearTimeout(timeout);}
+    })().finally(()=>{for(const id of requested)if(localContentReads.get(id)===task)localContentReads.delete(id);}):Promise.resolve([]);
+    requested.forEach(id=>localContentReads.set(id,task));pending.add(task);
     const loaded=await Promise.all(pending),wantedIds=new Set(wanted);
     return epoch===generation&&loaded.some(changed=>changed.some(id=>wantedIds.has(id)));
   }
   function queueHotelContent(rows){
     if(!localContentEndpoint())return;
     const ids=rows.map(h=>h.id).filter(id=>!localContentAttempted.has(id));
-    ids.forEach(id=>localContentAttempted.add(id));const epoch=generation;
+    ids.forEach(id=>localContentAttempted.set(id,0));const epoch=generation;
     for(let start=0;start<ids.length;start+=100)localContentQueue.push({ids:ids.slice(start,start+100),epoch});
     pumpHotelContent();
   }
   function pumpHotelContent(){
     while(localContentWorkers<2&&localContentQueue.length){const work=localContentQueue.shift();if(work.epoch!==generation)continue;
-      localContentWorkers++;refreshHotelContent(work.ids).then(changed=>{if(changed&&work.epoch===generation)publish();})
-        .finally(()=>{localContentWorkers--;pumpHotelContent();});
+      localContentWorkers++;readHotelContent(work.ids,true).then(changed=>{if(changed&&work.epoch===generation)publish();})
+        .finally(()=>{if(work.epoch===generation){localContentWorkers--;pumpHotelContent();}});
     }
   }
   function nativeEndpoint(value,expectedPath){
@@ -202,6 +230,10 @@
       const httpFacts=Number.isInteger(response.status)&&response.status>=100&&response.status<=599?{httpStatus:response.status}:{};
       if(new TextEncoder().encode(raw).length>1048576)throw tvFailure(0,{phase:'response_limit',...httpFacts});
       let result;try{result=JSON.parse(raw);}catch{throw tvFailure(0,{phase:'invalid_json',...httpFacts});}
+      // A rejected session GET never started a supplier operation. Only a new
+      // search may request a token after an explicit 503 refusal, never on a lost response.
+      if(token&&response.status===503&&!response.ok&&result?.ok===false
+        &&(!Object.hasOwn(result,'provider')||result.provider==='tourvisor'))tvTokenTask=null;
       if(!response.ok||result?.ok!==true)throw tvFailure(response.status,{phase:'response',...tvResponseFacts(result)});
       return result;
     }catch(error){
@@ -725,14 +757,14 @@
       {...p,regionIds:[],subregionIds:subregions}
     ];
   }
-  async function db(s, signal, hotelIds=[], filters={}) {
-    const p = params(s, hotelIds,filters);
+  async function db(p, signal) {
     const response = await fetch(local+'data/search3-local-results-read-v1.php', {method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':'application/json','X-Requested-With':'AnyTourSearch3'},body:JSON.stringify({params:p})});
     if (!response.ok) throw new Error('Цены из базы временно недоступны.');
     const payload=await response.json(),data=payload?.data;
     if(payload?.ok!==true||!data)throw new Error('Цены из базы временно недоступны.');
-    if (!sameScope(p,data.scope) || !root.AnyTourLocalDbProviderV1.parse(data)) throw new Error('Ответ базы не соответствует параметрам поездки.');
-    return data;
+    const parsed=sameScope(p,data.scope)&&root.AnyTourLocalDbProviderV1.parse(data);
+    if (!parsed) throw new Error('Ответ базы не соответствует параметрам поездки.');
+    return {data,parsed};
   }
   function amenities(h) {
     const services=h.hotelInformation?.services||h.services||{},groups=services?.tags,items=new Map(),labels=new Set();
@@ -903,7 +935,10 @@
   function stop(){
     verifiedPhotos.clear();
     localContentAttempted.clear();
-    localContentQueue.length=0;
+    // A previous fetch can settle after cancellation. Only this generation owns its two slots.
+    localContentQueue.length=localContentWorkers=0;
+    for(const controller of localContentControllers)controller.abort();
+    localContentControllers.clear();localContentReads.clear();
     clearCalendarWindows();generation=generation<2147483647?generation+1:searchGenerationSeed()+1;clearTimeout(timer);timer=null;
     activeSearch?.profileCheck?.abort();activeSearch?.controller.abort();activeSearch=null;
     activeVerification?.abort();activeVerification=null;andromedaQuoteChoices.clear();andromedaQuoteAttempts.clear();anexCurrentReceipts.clear();anexAdditionalAttempts.clear();anexAdditionalReceipts.clear();anexFlightAttempts.clear();anexFlightReceipts.clear();anexPackageReceipts.clear();anexExpansionAttempts.clear();
@@ -1605,7 +1640,7 @@
     for(let start=from;start<=to;start=plus(start,22)) {
       if(signal?.aborted)throw new DOMException('Aborted','AbortError');
       const scope={...search,from:start,to:plus(start,21)<to?plus(start,21):to};
-      const key=JSON.stringify([scope,params(scope,[],queryFilters)]),now=Date.now();
+      const request=params(scope,[],queryFilters),key=JSON.stringify([scope,request]),now=Date.now();
       for(const [id,entry]of calendarWindows)if(entry.until<=now||now<entry.startedAt){calendarWindowBytes-=entry.size;calendarWindows.delete(id);}
       const hit=version===calendarVersion?calendarWindows.get(key):null;
       if(hit){
@@ -1615,7 +1650,7 @@
         continue;
       }
       const meals=requireOfferMeals();
-      const data=await db(scope,signal,[],queryFilters),parsed=root.AnyTourLocalDbProviderV1.parse(data);
+      const {data,parsed}=await db(request,signal);
       const list=parsed.hotels.map(g=>({...g.hotel,anytourHotelId:g.anytourHotelId,canonicalLegacyIds:[...new Set(g.offers.map(o=>o.legacyHotelId))],tours:g.offers.map(o=>o.tour)}));
       if(meals&&needsOfferMeals(list))await meals;
       if(signal?.aborted)throw new DOMException('Aborted','AbortError');
@@ -1903,10 +1938,11 @@
       return {...raw,canonicalLegacyIds:legacyIds};
     });
     if(signal?.aborted||epoch!==generation)throw new DOMException('Aborted','AbortError');
+    rememberPhotos(p);
     const present=()=>rows.map(raw=>hotel(raw,{country})),initial=present();
     // Optional saved content must not delay verified suggestions or ID restore.
     // Reproject the same canonical rows only for the current lookup/generation.
-    Promise.resolve().then(()=>signal?.aborted||epoch!==generation?false:refreshHotelContent(rows.map(h=>h.id)))
+    Promise.resolve().then(()=>signal?.aborted||epoch!==generation?false:readHotelContent(rows.map(h=>h.id)))
       .then(changed=>{if(changed&&!signal?.aborted&&epoch===generation&&typeof onContent==='function')onContent(present());})
       .catch(()=>{});
     return initial;

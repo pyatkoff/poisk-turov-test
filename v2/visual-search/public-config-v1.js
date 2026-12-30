@@ -39,7 +39,7 @@
  // Never store the no-store response, user choices or supplier search data.
  // Only confirmation and invalidation timestamps are kept for this exact
  // revision. Changed mappings always go through the normal live adapter.
- function confirmedPlans(readPlans){
+ function confirmedPlans(readPlans,observed){
   const revision='8642f4bcdb78685f31e3caba9668be157dd267cb964e49e197f193b8ccd8ee18';
   const key='anytour.search3.meals.'+revision;
   const now=Date.now();
@@ -67,15 +67,17 @@
   let store;
   try{
    store=root.localStorage;
-   const stamp=Number(store.getItem(key));
+   // Always consume the preloaded GET. Its revision may supersede this stamp.
+   const stamp=observed?0:Number(store.getItem(key));
    if(Number.isSafeInteger(stamp)&&stamp>0&&stamp<=now&&now-stamp<60000&&Number(store.getItem(invalid))<stamp)
     return Promise.resolve({ok:true,data:plans()});
   }catch{return readPlans();}
   return readPlans().then(reply=>{
    try{
-    if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(plans()))
-     store.setItem(key,String(now));
-    else{
+    if(reply?.ok===true&&reply.data?.revision===revision&&JSON.stringify(reply.data)===JSON.stringify(plans())){
+     const stamp=observed?observed(now):now;
+     if(stamp>0&&stamp<=now&&Date.now()-stamp<60000)store.setItem(key,String(stamp));
+    }else{
      store.removeItem(key);
      store.setItem(invalid,String(Date.now()));
     }
@@ -115,7 +117,7 @@
   let timeoutFloor=0;
   const elapsed=()=>Math.max(timeoutFloor,now()-start);
   const pending={get expired(){return elapsed()>=deadline;}};
-  async function read(url,options={},limit=deadline){
+  async function read(url,options={},limit=deadline,observe){
    const remaining=limit-elapsed();
    if(remaining<=0||!clean())return null;
    let timer;
@@ -130,7 +132,9 @@
     });
     const load=async()=>{
      const response=await root.fetch(url,{credentials:'same-origin',signal:controller?.signal,...options});
-     return response.ok&&elapsed()<limit?response.json():null;
+     if(!response.ok||elapsed()>=limit)return null;
+     observe?.(response.headers);
+     return response.json();
     };
     const result=await Promise.race([load(),timeout]);
     return elapsed()<limit?result:null;
@@ -168,13 +172,26 @@
   if(snapshot){
    pending.plans=snapshot.then(packet=>validPlans(packet?.mealCatalog)?{ok:true,data:packet.mealCatalog}:readPlans());
   }else if(cachedMeals){
-   pending.plans=read('/data/search3-meal-catalog-read-v1.php',{cache:'default'},2500).then(data=>{
+   let headers;
+   pending.plans=confirmedPlans(()=>read('/data/search3-meal-catalog-read-v1.php',{cache:'default'},2500,h=>{headers=h;}).then(data=>{
     // Earlier PHP readers could turn numeric strings into JSON numbers.
     if(data?.ok!==true||!validPlans(data)||!data.plans.every(plan=>Number.isSafeInteger(plan?.id)&&plan.id>0
       &&typeof plan.code==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(plan.code)
       &&typeof plan.nameRu==='string'&&plan.nameRu.trim()&&Array.isArray(plan.nativeIds)
-      &&plan.nativeIds.every(id=>typeof id==='string'&&id.trim())))return readPlans();
-    return {ok:true,data};
+      &&plan.nativeIds.every(id=>typeof id==='string'&&id.trim()))){
+     headers=false;
+     return readPlans();
+    }
+    // Normalize the GET envelope to the POST projection before exact comparison.
+    const {ok,revision,...catalog}=data;
+    return {ok,data:{...catalog,revision}};
+   }),start=>{
+    // A cached GET cannot restart the 60 s lifetime on each visit. Unknown
+    // dates, ages or policies are usable here but never confirm another page.
+    if(headers===false)return start; // uncached POST fallback
+    if(headers?.get('cache-control')!=='private, max-age=60')return 0;
+    const date=Date.parse(headers.get('date')),age=headers.get('age')??'0';
+    return date<=Date.now()&&/^\d+$/.test(age)?Math.min(date,start-Number(age)*1000):0;
    });
   }else pending.plans=confirmedPlans(readPlans);
   async function startCatalog(){
