@@ -62,6 +62,16 @@ class Tests(unittest.TestCase):
         with mock.patch.object(r,'now',return_value=r.parse_time(m['generated_at'])+dt.timedelta(hours=3)):
             self.assertEqual(r.target_manifest(self.price,d,m,fresh=False),d['candidate']);self.assertRaises(r.Stop,r.target_manifest,self.price,d,m)
     def test_incomplete_cannot_finalize(self): self.assertRaises(r.Stop,r.final_journal,self.state,DAYS)
+    def test_utc_deadline_caps_native_window(self):
+        request=r.parse_time('2026-12-31T00:10:00Z')
+        self.assertEqual(r.window_deadline(request),r.parse_time('2026-12-30T23:59:30Z'))
+    def test_before_midnight_late_admission_stops(self):
+        with mock.patch.object(r,'now',return_value=r.parse_time('2026-12-30T23:59:20Z')),mock.patch.object(r.subprocess,'Popen') as popen:
+            with self.assertRaises(r.Stop):r.run_command(['php','apply'],r.parse_time('2026-12-31T00:10:00Z'),240)
+            popen.assert_not_called()
+    def test_after_midnight_late_admission_stops(self):
+        with mock.patch.object(r,'now',return_value=r.parse_time('2026-12-31T00:00:01Z')):
+            self.assertRaises(r.Stop,r.stop_if_late,r.parse_time('2026-12-31T00:10:00Z'),1)
     def test_immutable_archive_collision(self):
         with tempfile.TemporaryDirectory() as p:
             path=pathlib.Path(p)/'archive';r.archive_exact(path,b'original');r.archive_exact(path,b'original');self.assertRaises(r.Stop,r.archive_exact,path,b'changed');self.assertEqual(path.read_bytes(),b'original')
@@ -145,5 +155,28 @@ def fresh_today(m,now):pass
         self.actual['2026-12-10']=copy.deepcopy(BY['2026-12-10']['before'])
         with self.assertRaises(r.Stop):self.command(finalize=True)
         self.assertEqual(self.marker.read_bytes(),self.original_marker);self.assertEqual(self.journal.read_bytes(),self.original_journal)
+
+    def test_finalization_after_digest_crosses_cutoff_keeps_marker(self):
+        self.actual={d['date']:copy.deepcopy(d['candidate']) for d in DAYS}
+        for _ in range(8):self.command()
+        tick=[r.parse_time('2026-12-30T06:00:00Z')]
+        def read_late(price,pkg,config,day,deadline):
+            if day==r.WINDOW:tick[0]=r.parse_time('2026-12-31T00:00:01Z')
+            return copy.deepcopy(self.actual[day])
+        with mock.patch.object(r,'now',side_effect=lambda:tick[0]),mock.patch.object(r,'read_db',side_effect=read_late):
+            with self.assertRaises(r.Stop):self.command(finalize=True)
+        self.assertEqual(self.marker.read_bytes(),self.original_marker);self.assertEqual(self.journal.read_bytes(),self.original_journal)
+    def test_cutoff_after_marker_archive_never_unlinks_pending(self):
+        self.actual={d['date']:copy.deepcopy(d['candidate']) for d in DAYS}
+        for _ in range(8):self.command()
+        tick=[r.parse_time('2026-12-30T06:00:00Z')];archive=r.archive_exact
+        def archive_late(path,value):
+            archive(path,value)
+            if path.name==r.MARKER_ARCHIVE:tick[0]=r.parse_time('2026-12-31T00:00:01Z')
+        with mock.patch.object(r,'now',side_effect=lambda:tick[0]),mock.patch.object(r,'archive_exact',side_effect=archive_late):
+            with self.assertRaises(r.Stop):self.command(finalize=True)
+        self.assertEqual(self.marker.read_bytes(),self.original_marker)
+        self.assertEqual((self.root/r.MARKER_ARCHIVE).read_bytes(),self.original_marker)
+        self.assertFalse(json.loads((self.root/r.STATE_NAME).read_text())['complete'])
 
 if __name__=='__main__':unittest.main()

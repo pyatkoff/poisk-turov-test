@@ -151,10 +151,17 @@ def final_journal(state, days):
     need(set(state['receipts'])=={d['date'] for d in days} and state['intent'] is None, 'incomplete')
     return encoded({'version':1,'dates':{d['date']:state['receipts'][d['date']]['target'] for d in days}})
 
-def stop_if_late(deadline, sec): need((deadline-now()).total_seconds()>=sec, 'idle_window_end')
+def window_deadline(deadline):
+    midnight=dt.datetime.combine(dt.date.fromisoformat(WINDOW)+dt.timedelta(days=1),dt.time(),tzinfo=UTC)
+    return min(deadline,midnight-dt.timedelta(seconds=30))
+
+def stop_if_late(deadline, sec):
+    current=now();need(current.date().isoformat()==WINDOW,'plan_utc_day_closed')
+    need((window_deadline(deadline)-current).total_seconds()>=sec,'idle_window_end')
 
 def run_command(args, deadline, limit, pass_fds=()):
-    timeout=min(limit,(deadline-now()).total_seconds()-10); need(timeout>5,'idle_window_end')
+    stop_if_late(deadline,16)
+    timeout=min(limit,(window_deadline(deadline)-now()).total_seconds()-10); need(timeout>5,'idle_window_end')
     with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,pass_fds=pass_fds) as p:
         try: stdout,stderr=p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -174,7 +181,7 @@ def apply_one(price, transfer, pkg, config, manifest, deadline, before_apply, lo
             stop_if_late(deadline,115); transfer.archive(manifest['date'],metadata,paths[k])
         stop_if_late(deadline,115)
         mp=directory/'manifest.json'; price.safe_json(mp,manifest)
-        before_apply()
+        stop_if_late(deadline,30); before_apply()
         receipt=run_command(['php',str(pkg/'apply-rolling-result.php'),str(config),str(mp),str(paths['exact']),str(paths['coarse']),'--apply'],deadline,240,pass_fds=lock_fds)
         prefix=b'PRICE_ROLLING_APPLIED ';need(receipt.startswith(prefix),'apply_receipt');r=json.loads(receipt[len(prefix):]);need(r['date']==manifest['date'] and r['source']==manifest['source'],'apply_source')
         need(set(r['datasets'])=={'exact','coarse'} and all(v['old_only']==0 for v in r['datasets'].values()),'apply_history');return r
@@ -195,14 +202,14 @@ def native_deadline(home, requested):
     next_start=start.replace(minute=15,second=0,microsecond=0)+dt.timedelta(hours=1)
     # Never enter a collector window or count a previous hour as current.
     need(start.minute>=15 and start.minute<30 and current<next_start-dt.timedelta(minutes=5),'native_idle_window')
-    return min(requested,next_start-dt.timedelta(minutes=5))
+    return window_deadline(min(requested,next_start-dt.timedelta(minutes=5)))
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--plan',required=True,type=pathlib.Path);ap.add_argument('--approved-plan-sha',required=True);ap.add_argument('--deadline',required=True);ap.add_argument('--max-dates',type=int,default=1);ap.add_argument('--finalize',action='store_true');args=ap.parse_args()
     need(args.approved_plan_sha==PLAN_SHA and digest(read_file(args.plan))==PLAN_SHA,'plan_approval_pin');days=validate_plan(json.loads(read_file(args.plan)))
     need(1<=args.max_dates<=4 and now().date().isoformat()==WINDOW,'window_or_batch')
     need(pwd.getpwuid(os.getuid()).pw_name=='anytoour','account');home=pathlib.Path.home();root=home/'.anytour-price-result';need(root.resolve()==root and root.stat().st_uid==os.getuid(),'state_root')
-    deadline=native_deadline(home,parse_time(args.deadline));stop_if_late(deadline,120)
+    deadline=window_deadline(native_deadline(home,parse_time(args.deadline)));stop_if_late(deadline,120)
     pkg=root/'releases'/RELEASE;need(pkg.resolve()==pkg and read_file(root/'active-release',256,True).decode().strip()==RELEASE,'active_release')
     for name,pin in PINS.items(): need(blob(read_file(pkg/name,262144))==pin,'package_pin')
     config=home/'www/anytoour.ru/data/db-v1.php';need(digest(read_file(config))==DB_SHA,'db_pin')
@@ -211,7 +218,8 @@ def main():
     with ExitStack() as stack:
         lock_fds=(lock_existing(stack,root/'dispatch.lock'),lock_existing(stack,root/'publication.lock'))
         state=validate_state(json.loads(read_file(sp,private=True)) if os.path.lexists(sp) else initial_state(),days)
-        def save(): safe_save(sp,encoded(state))
+        def save():
+            stop_if_late(deadline,10); safe_save(sp,encoded(state))
         j=read_file(jpath,private=True)
         if state['final'] is None: need(digest(j)==JOURNAL_SHA,'journal_changed')
         if os.path.lexists(marker): need(digest(read_file(marker,256,True))==PENDING_SHA,'marker_changed')
@@ -221,15 +229,18 @@ def main():
             if os.path.lexists(marker):
                 for d in days: need(read_db(price,pkg,config,d['date'],deadline)==state['receipts'][d['date']]['target'],'final_digest_changed')
             if state['final'] is None:
-                archive_exact(oldarchive,j);state['final']={'journal_sha256':digest(candidate)};save()
+                stop_if_late(deadline,20);archive_exact(oldarchive,j);state['final']={'journal_sha256':digest(candidate)};save()
             else: need(state['final']=={'journal_sha256':digest(candidate)},'final_state')
             need(digest(read_file(oldarchive,private=True))==JOURNAL_SHA,'old_archive_changed')
-            if digest(j)==JOURNAL_SHA: safe_save(jpath,candidate)
+            if digest(j)==JOURNAL_SHA:
+                stop_if_late(deadline,20);safe_save(jpath,candidate)
             else: need(j==candidate,'new_journal_changed')
             need(read_file(jpath,private=True)==candidate,'journal_readback')
             if os.path.lexists(marker):
-                original=read_file(marker,256,True);need(digest(original)==PENDING_SHA,'marker_changed');archive_exact(archive,original)
-                need(read_file(archive,256,True)==original,'marker_archive');os.unlink(marker);fsync_dir(root)
+                original=read_file(marker,256,True);need(digest(original)==PENDING_SHA,'marker_changed')
+                stop_if_late(deadline,20);archive_exact(archive,original)
+                need(read_file(archive,256,True)==original,'marker_archive')
+                stop_if_late(deadline,10);os.unlink(marker);fsync_dir(root)
             need(not os.path.lexists(marker) and digest(read_file(archive,256,True))==PENDING_SHA,'marker_final')
             state['complete']=True;save();print('PRICE_HISTORY_FINAL_OK dates=31',flush=True);return
         need(not state['complete'] and state['final'] is None,'finalization_required')
@@ -252,6 +263,7 @@ def main():
                 if day==WINDOW: price.fresh_today(manifest,now())
                 def before_apply():
                     # No attempt is consumed for a failed read-only archive transfer.
+                    stop_if_late(deadline,30)
                     need(digest(read_file(marker,256,True))==PENDING_SHA and digest(read_file(jpath,private=True))==JOURNAL_SHA,'checkpoint_changed')
                     state['intent']={'date':day,'before':d['before'],'target':target,'manifest':manifest,'attempts':attempts+1};save()
                 apply_one(price,transfer,pkg,config,manifest,deadline,before_apply,lock_fds)
