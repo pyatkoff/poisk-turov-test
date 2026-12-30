@@ -116,7 +116,7 @@ const start=controller.indexOf('function resultController('),end=controller.inde
 assert(start>=0&&end>start);
 const expression='('+controller.slice(start,end+2)+')("v","/view.js",1,fn=>fn(),install)';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-async function exercise(mode,submitEarly=false){
+async function exercise(mode,submitEarly=false,innerWidth=1280){
  const order=[],loads=[],events={},calls=[];
  let inserted;
  const insertion=new Promise(resolve=>{inserted=resolve;});
@@ -131,10 +131,10 @@ async function exercise(mode,submitEarly=false){
  const button={addEventListener(type,listener){events[type]=listener;}};
  const noop=()=>{},document={body:{},createElement:make,addEventListener:noop};
  const env={window:{AnyTourResultStylesV1:mode==='stale'?{...owner,url:'obsolete'}:mode==='corrupt'?corrupt:owner},
-  document,URL,location:{href:origin},TextEncoder,Uint8Array,crypto:mode==='unavailable'?{}:webcrypto,
+  document,innerWidth,URL,location:{href:origin},TextEncoder,Uint8Array,crypto:mode==='unavailable'?{}:webcrypto,
   state:{hasSearched:true},navigator:{},searchResponse:{},modalType:'',searchEditSession:null,
   updateURL:noop,renderResultHeadings:noop,updateNav:noop,renderSummary:noop,refreshResultPickerPreviews:noop,
-  updateSearchUI:defer=>{assert.equal(defer,true);calls.push('scheduled');},mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
+  updateSearchUI:defer=>{assert.equal(defer,innerWidth>1100);calls.push('header');},mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
   $:s=>({'style[data-search3-base]':old,'#search-form .search-submit':button,'#results':{before:noop}})[s],
   setTimeout:noop,clearTimeout:noop,
   createPresentationLoader(get,source){
@@ -176,7 +176,7 @@ async function exercise(mode,submitEarly=false){
  }
  await settle();
  if(submitEarly){
-  assert.deepEqual(calls,['install','paint','scheduled'],'read layout after the form and results are written');
+  assert.deepEqual(calls,['install','paint','header'],'update the route bar once after rendering the cards');
   assert.deepEqual(order,[...staged,header]);
   assert(staged.every(n=>n.media==='all'));
   assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort());
@@ -194,7 +194,10 @@ async function exercise(mode,submitEarly=false){
  assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort(),'one request per owner');
 }
 (async()=>{
- for(const mode of ['ready','damaged','corrupt','stale','error','blocked','unavailable']){await exercise(mode);await exercise(mode,true);}
+ for(const mode of ['ready','damaged','corrupt','stale','error','blocked','unavailable']){
+  await exercise(mode);
+  for(const width of [390,1100,1101,1280])await exercise(mode,true,width);
+ }
  console.log('PASS result styles: exact restoration, SHA, UTF-16, unsafe URLs, delayed activation and fallback. gzip6',
   zip(styles,6)+zip(controls,6),'→',zip(code,6));
 })().catch(err=>{console.error(err.message.slice(0,300),err.stack.split('\n').slice(-5));process.exitCode=1;});

@@ -159,9 +159,9 @@ function resultController(version,url,count,connect,install){
    const focused=message.contains(active)||active===document.body||active===$('#results');
    message.remove();waiting=null;
    renderResults(mobileRunOptions(searchResponse));
-   // Measure the sticky header in the same frame as the focus realignment.
-   // Reading its position here forces layout before the form writes finish.
-   updateSearchUI(true);
+   // On desktop, share the sticky header measurement with the focus frame.
+   // The mobile layout needs its route bar and clearance as the cards mount.
+   updateSearchUI(innerWidth>1100);
    if(focused&&!modalType&&!searchEditSession)focusSubmittedResults();
   }
   function retry(){
