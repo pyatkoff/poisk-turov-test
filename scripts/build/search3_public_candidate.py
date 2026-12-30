@@ -249,18 +249,18 @@ for(const [name,version] of Object.entries(pkg.dependencies)){
  if(!found||found.version!==version)throw Error('compiler dependency version mismatch: '+name);
  versions[name]=version;
 }
-owned(compiler).build(root).then(()=>process.stdout.write(JSON.stringify({node:process.versions.node,dependencies:versions})))
+owned(compiler).build(root,{publicLive:process.argv[4]==='live'}).then(()=>process.stdout.write(JSON.stringify({node:process.versions.node,dependencies:versions})))
  .catch(e=>{console.error(e);process.exitCode=1;});
 """
 
 
-def compile_source(stage: Path, node: str, node_modules: Path) -> tuple[dict, dict]:
+def compile_source(stage: Path, node: str, node_modules: Path, profile: str) -> tuple[dict, dict]:
     need(node_modules.is_dir(), "existing local compiler node_modules is required; no install is performed")
     env = dict(os.environ, NODE_PATH=str(node_modules.resolve()))
     env.pop("NODE_OPTIONS", None)
     result = subprocess.run([node, "-e", NODE_BUILD,
                              str(stage / COMPILER_DIR / "visual-entry.cjs"),
-                             str(stage / "v2"), str(node_modules.resolve())],
+                             str(stage / "v2"), str(node_modules.resolve()), profile],
                             env=env, capture_output=True, text=True)
     need(result.returncode == 0, "pinned visual compiler failed: " + result.stderr[-2500:])
     manifest = json.loads((stage / "v2/visual-search/asset-size.json").read_text())
@@ -349,7 +349,7 @@ def build(args) -> dict:
             inventory_file.write_text("".join(path + "\n" for path in sorted(replacements)))
             snapshot_dir = snapshot_helper.snapshot(site, package / "rollback", inventory_file,
                                                      "main-routes", main["sha"])
-            compiled, versions = compile_source(source, args.node, args.node_modules)
+            compiled, versions = compile_source(source, args.node, args.node_modules, args.profile)
             need(compiled["graphs"].get(graph_key) == graph[graph_key],
                  "compiler and strict inventory disagree about the selected public graph")
             groups = {"added": [], "replaced": [], "protected": []}

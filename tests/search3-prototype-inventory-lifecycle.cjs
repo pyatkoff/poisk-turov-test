@@ -233,7 +233,7 @@ function harness({emptyPublic=false,publicResults=live,URLClass=URL,database,api
  const poll=async()=>{const entry=[...timers].find(([,value])=>value.delay<=2500);assert.ok(entry,'pending poll required');timers.delete(entry[0]);await entry[1].fn();await flush();};
  const latest=()=>events.filter(e=>e.type==='results').at(-1)?.hotels||[];
  const providers=()=>[...new Set(latest().flatMap(h=>h.offers.map(o=>o.provider)))].sort();
- return {data,start,resume,poll,events,calls,dbBodies,nativeCalls,anexCalls,andromedaQuoteCalls,quoteFailures,quoteWarnings,searchLogs,observationCalls,mealCatalogCalls,destinationCalls,localContentCalls,latest,providers,timers,get searchId(){return currentId;}};
+ return {win,data,start,resume,poll,events,calls,dbBodies,nativeCalls,anexCalls,andromedaQuoteCalls,quoteFailures,quoteWarnings,searchLogs,observationCalls,mealCatalogCalls,destinationCalls,localContentCalls,latest,providers,timers,get searchId(){return currentId;}};
 }
 const tests=[];const test=(name,fn)=>tests.push([name,fn]);
 function localContentPayload(ids,{missing=[],revision=1,name='LOCAL'}={}){
@@ -324,10 +324,30 @@ test('a conflicting LOCAL content revision rejects the complete new batch withou
  conflict=false;assert.equal(await h.data.refreshHotelContent([101]),true);assert.equal(contentHotel(h,101).name,'LOCAL 101');
  assert.equal(h.timers.size,0);
 });
+test('a new search cancels stale content reads and owns both automatic slots immediately',async()=>{
+ // Simulate a fetch implementation that ignores abort until well after the new search starts.
+ const gates=[],h=harness({api:action=>action==='search_results'?live(201):undefined,
+  localContent:()=>{const gate=defer();gates.push(gate);return gate.promise;}});
+ const sizes=()=>h.localContentCalls.map(c=>c.ids.length);
+ const finish=async(index,name)=>{gates[index].resolve(localContentPayload(h.localContentCalls[index].ids,{name}));await flush();};
+ await h.start();await h.poll();await flush();
+ assert.deepEqual(sizes(),[100,100]);
+ await h.start();await h.poll();await flush();
+ assert.deepEqual(sizes(),[100,100,100,100],'current reads never wait on stale responses');
+ assert.deepEqual(h.localContentCalls.map(c=>c.signal.aborted),[true,true,false,false]);
+ await finish(0,'STALE');await finish(1,'STALE');
+ assert.deepEqual(sizes(),[100,100,100,100],'old completions cannot free slots of the current search');
+ assert.equal(h.latest()[0].name,'FICTIONAL HOTEL 101');
+ await finish(2,'CURRENT');
+ assert.deepEqual(sizes(),[100,100,100,100,1]);
+ await finish(3,'CURRENT');await finish(4,'CURRENT');
+ assert.equal(h.latest()[0].name,'CURRENT 501');assert.equal(h.timers.size,0);
+});
 test('old LOCAL content completion cannot mutate a new generation or release its same-ID read',async()=>{
  const gates=[],h=harness({localContent:()=>{const gate=defer();gates.push(gate);return gate.promise;}});
  const old=h.data.refreshHotelContent([101]);h.data.stop();const current=h.data.refreshHotelContent([101]);
  await flush();assert.deepEqual(contentReadIds(h),[[101],[101]]);
+ assert.deepEqual(h.localContentCalls.map(call=>call.signal.aborted),[true,false]);
  gates[0].resolve(localContentPayload([101],{name:'OLD'}));assert.equal(await old,false);assert.equal(contentHotel(h,101).name,'BEFORE 101');
  const same=h.data.refreshHotelContent([101]);await flush();assert.equal(h.localContentCalls.length,2,'old finally leaves the new reservation intact');
  gates[1].resolve(localContentPayload([101],{revision:2,name:'CURRENT'}));assert.deepEqual(await Promise.all([current,same]),[true,true]);
@@ -2176,10 +2196,13 @@ const calendarRead=(h,signal,filters={},s=trip,from=calendarFrom,to=calendarTo)=
 test('calendar revisit reuses both successful windows without changing money or authority',async()=>{
  const now=Date.parse('2026-09-22T16:00:00Z');
  const h=harness({clock:()=>now,database:(i,p)=>calendarSnapshot(p,new Date(now+60000).toISOString())});
+ const parser=h.win.AnyTourLocalDbProviderV1;let parses=0;
+ h.win.AnyTourLocalDbProviderV1={...parser,parse(packet){parses++;return parser.parse(packet);}};
  const first=await calendarRead(h);assert.equal(h.dbBodies.length,2);const original=JSON.stringify(first);
  first[0].name='consumer mutation';first[0].offers[0].total=1;first[0].offers[0].raw.selectionEnabled=true;
  const second=await calendarRead(h);assert.equal(h.dbBodies.length,2,'Reopening the same month must not repeat successful DB reads');
  assert.equal(JSON.stringify(second),original);assert.equal(h.calls.length,0);assert.equal(h.nativeCalls.length,0);
+ assert.equal(parses,2,'parse each response once and never parse a cached window');
  assert.ok(second.flatMap(hotel=>hotel.offers).every(o=>o.cached&&o.raw.selectionEnabled===false&&o.total===1500000));
 });
 test('failed second calendar window stays an error and retry reuses the first window only',async()=>{

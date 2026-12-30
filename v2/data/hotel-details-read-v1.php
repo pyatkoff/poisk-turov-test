@@ -10,6 +10,13 @@ require_once __DIR__ . '/hotel-presentation-read-v1.php';
 function hotel_details_read_out(array $payload, int $status = 200): never
 {
     http_response_code($status);
+    // A mixed installation can serve the original URLs without the optional media package.
+    if ($status === 200 && ($payload['source'] ?? null) === 'anytour-canonical-catalog'
+        && is_file(__DIR__ . '/search3-hotel-media-v1.php')) {
+        require_once __DIR__ . '/search3-hotel-media-v1.php';
+        $sets = search3_photo_sets($payload, dirname(__DIR__, 3) . '/hotel-media-v1');
+        if ($sets) $payload['photoSets'] = $sets;
+    }
     if ($status !== 200) header('Cache-Control: no-store');
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;

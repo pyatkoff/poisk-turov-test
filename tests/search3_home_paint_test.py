@@ -60,6 +60,34 @@ class HomePaintTest(unittest.TestCase):
         with patch.dict(os.environ, {"ANYTOUR_SEARCH3_FORM_START_V1": "1"}):
             self.assertIn('data-search3-combined="1" defer', self.home())
 
+    def test_inert_results_omit_presentation_only_on_matching_clean_home(self):
+        def support(markup):
+            return markup.split('<div hidden inert data-home-search-support>', 1)[1].split(
+                '<div class="mobile-bottom"', 1)[0]
+
+        def controls(fragment):
+            return [(tag, {k: v for k, v in node.items() if k not in ("class", "aria-label")})
+                    for tag, node in public.Page(fragment).nodes if "data-icon" not in node]
+
+        original = support(self.original)
+        self.assertEqual(original.count("data-icon="), 10)
+        self.site.install_compact_home()
+        fast = support(self.home())
+        self.assertNotIn("data-icon=", fast)
+        self.assertLess(len(fast.encode()), len(original.encode()) - 2000)
+        self.assertEqual(controls(fast), controls(original))
+        for name in ("filter-top", "mobile-filter-footer", "filter-panel", "compact-search"):
+            self.assertIn('class="' + name + '"', fast)
+        self.assertEqual(support(self.home("country=4", "/?country=4")), original)
+        self.assertEqual(support(self.home(uri="/index.php")), original)
+        template = self.site.visual / "index.html"
+        previous = template.read_text()
+        template.write_text(previous.replace('id="cards"', 'id="cards" data-new-owner'))
+        self.assertIn("data-icon=", support(self.home()))
+        template.write_text(previous)
+        (self.site.visual / "app.js").write_bytes(b"updated")
+        self.assertEqual(support(self.home()), original)
+
     def test_mobile_containment_is_limited_to_lower_home_sections(self):
         selector = ".at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)"
         self.assertIn("@media(max-width:760px){" + selector + "{content-visibility:auto;", self.original)

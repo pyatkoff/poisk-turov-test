@@ -271,6 +271,19 @@ function v2_visual_search_home_parts(array $config, array $siteParams = [], bool
             }
         }
     }
+    $support = $before . substr($body[2], $boundary);
+    // The pinned home controller navigates to a new document for results.
+    // Keep every result target, its ancestors, select values, focus hooks
+    // and drawer selectors. Avoid rendering icons and text inside inert DOM.
+    // A changed template, deep link or fallback controller keeps everything.
+    if ($shell !== null && preg_grep('~^<script src="/visual-search/home-form-v1\.js\?v=[a-f0-9]{12}" ~', $assets[0])
+        && hash('sha256', $support) === 'f40493818a5714b06b586958641825634daca9d7f479940869fbe79760630775') {
+        $support = preg_replace([
+            '~<span data-icon="[-a-z]+"></span>~',
+            '~(?<=>)[^<]+(?=<)~',
+            '~ aria-label="[^"]+"| class="(?!filter-top"|mobile-filter-footer"|filter-panel"|compact-search"|results-section |cards")[^"]+"~',
+        ], '', $support) ?? $support;
+    }
     return [
         'shellStyles' => $shell,
         'head' => implode("\n", $assets[0]) . (str_contains($form, ' data-search3-empty')
@@ -281,7 +294,7 @@ function v2_visual_search_home_parts(array $config, array $siteParams = [], bool
                 . '{content-visibility:auto;contain-intrinsic-block-size:auto 540px}'
                 . '.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 900px}}</style>' : ''),
         'form' => $form,
-        'support' => '<div hidden inert data-home-search-support>' . $before . substr($body[2], $boundary) . '</div>' . $after,
+        'support' => '<div hidden inert data-home-search-support>' . $support . '</div>' . $after,
     ];
 }
 

@@ -192,6 +192,26 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertEqual(proof["restored"][PUBLIC_ROUTE]["mode"], "0755")
         self.assertEqual(proof["removed_additions"], len(self.manifest["files"]["added"]))
 
+    def test_only_public_live_removes_the_local_preview_listener(self) -> None:
+        target = "search3-local-db-provider-v1.js"
+
+        def local_asset(output):
+            files = json.loads((output / "compiler-output.json").read_text())["files"]
+            return next(row for row in files if row["target"] == target)
+
+        live, shared = local_asset(self.live), local_asset(self.review)
+        self.assertNotIn("projection", shared)
+        self.assertEqual(live["source_sha256"], shared["source_sha256"])
+        self.assertEqual(live["projection"], "public-local-api")
+        self.assertLess(live["gzip_after"], shared["gzip_after"] * .70)
+        served = self.live / "site" / target
+        self.assertNotIn("v2:search-reset", served.read_text())
+        self.assertEqual(self.tool.file_metadata(served)["sha256"], live["sha256"])
+        self.assertEqual((self.live / "overlay" / target).read_bytes(), served.read_bytes())
+        result = subprocess.run(["node", str(ROOT / "tests/search3-local-db-projection-row-isolation.cjs"),
+                                 "--public-provider", str(served)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_explicit_live_closure_retains_main_and_has_no_offline_or_php_expansion(self) -> None:
         manifest, site = self.live_manifest, self.live / "site"
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")

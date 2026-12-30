@@ -10,6 +10,13 @@ require_once __DIR__ . '/local-tv-catalog-v1.php';
 function local_tv_read_out(array $data, int $status=200): never
 {
     http_response_code($status);
+    // A mixed installation can serve the original URLs without the optional media package.
+    if ($status === 200 && ($data['source'] ?? null) === 'anytour-local-tv-catalog-v1'
+        && is_file(__DIR__ . '/search3-hotel-media-v1.php')) {
+        require_once __DIR__ . '/search3-hotel-media-v1.php';
+        $sets = search3_photo_sets($data, dirname(__DIR__, 3) . '/hotel-media-v1');
+        if ($sets) $data['photoSets'] = $sets;
+    }
     echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     exit;
 }

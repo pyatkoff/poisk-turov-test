@@ -14,6 +14,23 @@ function functions(file,names,closure=false){
   return text.slice(fn.start,fn.end);
  }).join('\n');
 }
+// Picker recovery is needed even while the split card helpers are inert.
+{
+ const app=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
+ const start=app.indexOf("document.addEventListener('error',event=>{");
+ assert(start>0);
+ const code=app.slice(start,app.indexOf('async function switchFixture(',start));
+ for(const homeFormOnly of [true,false]){
+  let handler,removed=0,stopped=0,called=0;
+  vm.runInNewContext(code,{homeFormOnly,document:{addEventListener:(type,fn,capture)=>{
+   assert.equal(type,'error');assert.equal(capture,true);handler=fn;
+  }},updateCardPhotoState:()=>called++});
+  const target={tagName:'IMG',isConnected:true,srcset:'/hotel-media-v1/ab/test-64.webp 1x',
+   closest:()=>null,hasAttribute:k=>k==='srcset',removeAttribute:k=>{assert.equal(k,'srcset');removed++;}};
+  handler({target,stopPropagation:()=>stopped++});
+  assert.deepEqual([removed,stopped,called],[1,1,0]);
+ }
+}
 // Apply the build's literal edit to the real cancel handler. No build or
 // production assets need to run to reproduce an edit during the handoff.
 function projectedCancel(){
@@ -112,7 +129,7 @@ function fixture(width=390){
   x.events.click({isTrusted:true,target:{closest:()=>null}});
   x.env.document.hidden=true;x.events.focus(trusted);x.env.document.hidden=false;
   x.connection.saveData=true;x.events.pointerenter(trusted);x.connection.saveData=false;
-  for(const type of ['slow-2g','2g']){x.connection.effectiveType=type;x.events.pointerdown(trusted);}
+  for(const type of ['slow-2g','2g','3g']){x.connection.effectiveType=type;x.events.pointerdown(trusted);}
   assert.equal(x.scripts.length+x.links.length+x.messages.length,0);
   assert.equal(x.action(9),undefined);
   x.connection.effectiveType='4g';

@@ -257,7 +257,7 @@ const formNames=['init','countries','regions','stop','lookupHotels','restoreHote
 // Printed only into the five-pin navigation-only home adapter. An ordinary
 // lookup uses the linked catalogue directly. Restoring an existing own ID
 // still requires the canonical reader and all its profile/identity checks.
-function homeProfileReader(root,src,integrity){
+function homeProfileReader(root,src,integrity,photos){
  const config=root.AnyTourPublicConfigV1;
  if(!config?.valid||config.entry!=='home'||config.profile!=='live'||root.location.pathname!=='/')return null;
  let pending;
@@ -269,7 +269,7 @@ function homeProfileReader(root,src,integrity){
    function finish(ok){
     clearTimeout(timer);script.onload=script.onerror=null;script.remove();
     try{
-     const api=ok&&root.Search3CanonicalProfilesV1?.create(()=>{});
+     const api=ok&&root.Search3CanonicalProfilesV1?.create(()=>{},photos);
      if(typeof api?.readProfile==='function')resolve(api);
      else reject(new Error('Hotel catalogue unavailable'));
     }catch(error){reject(error);}
@@ -305,7 +305,7 @@ async function projectedAPI(code,{namespace,names,extra='',scope,hashes,privateN
  if(form&&names.includes('restoreHotel')){
   assert.equal(extra,'navigationOnly:true,');
   assert.deepEqual(names,scope==='home'?formNames:[...formNames,'calendarPrices','observationScopeSupported']);
-  const refresh='root.Search3CanonicalProfilesV1.create(() => publish())';
+  const refresh='root.Search3CanonicalProfilesV1.create(() => publish(),rememberPhotos)';
   assert.equal(input.split(refresh).length,2,'profile refresh callback changed');
   assert(input.includes('function publish(recheckedUnion){\n    if(!owner||!context||!activeSearch||!current(activeSearch))return;'),
    'profile refresh must be inert before a search');
@@ -314,8 +314,8 @@ async function projectedAPI(code,{namespace,names,extra='',scope,hashes,privateN
    assert.match(pin,/^[a-f0-9]{64}$/);
    const url='/search3-canonical-profiles-v1.js?v='+pin.slice(0,12);
    const sri='sha256-'+Buffer.from(pin,'hex').toString('base64');
-   input=input.replace(refresh,`(${homeProfileReader.toString()})(root,'${url}','${sri}')`);
-  }else input=input.replace(refresh,'root.Search3CanonicalProfilesV1.create(() => {})');
+   input=input.replace(refresh,`(${homeProfileReader.toString()})(root,'${url}','${sri}',rememberPhotos)`);
+  }else input=input.replace(refresh,'root.Search3CanonicalProfilesV1.create(() => {},rememberPhotos)');
  }
  const result=await terser.minify(input,{
   compress:{defaults:false,unused:true,join_vars:true,sequences:true,if_return:true,passes:3,side_effects:true},
@@ -386,13 +386,28 @@ async function publicData(code,hashes,privateNames=[]){
 }
 
 const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js']);
-async function build(root){
+// The public route reads LOCAL through the data adapter. Only the isolated
+// /_preview/search3-local-candidate/ lifecycle uses the reset listener and
+// its private HTTP scope checks. Keep every exported method and its original
+// implementation. Unknown owners and all preview builds keep the full script.
+function publicLocalProvider(source){
+ if(hash(source)!=='9db6d964b24d575fd8c0700a8abda7dec2f8db6d0d44cd27e311890ccba1242f')return source;
+ const start=source.indexOf('// Compare the complete HTTP intent');
+ const api=source.indexOf('const api=Object.freeze({localCandidate,endpoint,offerTour,parse,apply,version:4});');
+ const listener=source.indexOf('const lifecycle=root.V2SearchLifecycle');
+ const end=source.indexOf('})(typeof window');
+ assert(0<start&&start<api&&api<listener&&listener<end,'LOCAL preview block boundaries changed');
+ return source.slice(0,start)+source.slice(api,listener)+source.slice(end);
+}
+async function build(root,{publicLive=false}={}){
  root=path.resolve(root);verifyLeadRuntime(root);const graphs=inventory(root),files=[];
  let home,dataSource,leadSource,appSource;
  for(const src of new Set(Object.values(graphs).flat())){
   const relative=path.posix.normalize(path.posix.join('visual-search',src));
   const input=path.resolve(root,relative);assert(input.startsWith(root+path.sep),'source stays inside payload');
-  const source=fs.readFileSync(input,'utf8'),privateFunctions=privateBindingAssets.has(relative),preserveFunctions=observedBindings[relative]||[],compiled=await compileAsset(source,{privateFunctions,preserveFunctions}),code=grouped.has(relative)?groupBlockConstants(compiled.code):compiled.code,target=relative;
+  const source=fs.readFileSync(input,'utf8'),privateFunctions=privateBindingAssets.has(relative),preserveFunctions=observedBindings[relative]||[];
+  const selected=publicLive&&relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
+  const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=grouped.has(relative)?groupBlockConstants(compiled.code):compiled.code,target=relative;
   const output=path.join(root,target);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,code);
   if(relative==='visual-search/public-config-v1.js'){
    assert(source.includes('const config=Object.freeze({')&&source.includes('root.V2_CONFIG=config;')
@@ -416,7 +431,7 @@ async function build(root){
    home.standalone={source:relative,source_sha256:hash(source),target:name,sha256:hash(searchForm),
     served:Buffer.byteLength(searchForm),gzip:zlib.gzipSync(searchForm,{level:9}).length};
   }
-  files.push({src,source:relative,target,private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
+  files.push({src,source:relative,target,...(source!==selected?{projection:'public-local-api'}:{}),private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
  }
  // Tie the subset to the exact form and lifecycle too. During a rolling
  // deployment an older lifecycle still requires the complete data adapter.
@@ -525,4 +540,4 @@ async function build(root){
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
 module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectedAPI};
-if(require.main===module)build(process.argv[2]||'v2').then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});
+if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

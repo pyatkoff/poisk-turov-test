@@ -158,7 +158,9 @@ function viewController(version,url,count,connect){
  // Start on opening a hotel or its list of offers. A failed warm-up must
  // never interrupt the search, replace a card or prevent an explicit retry.
  function warm(){
-  if(warmed||views||window.navigator?.connection?.saveData)return;
+  if(warmed||views||document.hidden)return;
+  const connection=window.navigator?.connection;
+  if(connection?.saveData||['slow-2g','2g'].includes(connection?.effectiveType))return;
   warmed=true;load().catch(()=>{});
  }
  function invoke(index,args){

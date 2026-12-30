@@ -19,7 +19,7 @@ function batch(payload,ids){
  if(seen.size!==expected.size||used.size!==profiles.size)throw new Error('Incomplete catalogue response');
  return{profiles,links,missing};
 }
-function create(refresh){
+function create(refresh,photos){
  const pathname=String(root.location&&root.location.pathname||'');
  const visualPath='/_preview/search3-next-candidate/visual-search/';
  const publicEntry=root.V2_CONFIG?.search3PublicEntry==='live'&&['/poisk-turov/','/poisk-turov/index.php'].includes(pathname);
@@ -53,7 +53,7 @@ function create(refresh){
    const payload=await response.json();if(generation!==epoch)return null;
    if(controller.signal.aborted)throw new Error('Catalogue timeout');
    if(!payload||payload.ok!==true||payload.source!=='anytour-canonical-catalog'||payload.catalog!=='anytour'||id(payload.item&&payload.item.id)!==key)throw new Error('Invalid own profile response');
-   return putProfile(payload.item);
+   const accepted=putProfile(payload.item);photos?.(payload);return accepted;
   }finally{
    clearTimeout(timer);workers.delete(task);
    // Standalone/favourite reads share batch capacity; resume waiting results.
@@ -167,6 +167,7 @@ function create(refresh){
     if(generation!==epoch||check?.done)return;if(controller.signal.aborted)throw new Error('Catalogue timeout');
     if(check&&current.join(',')!==missingBatch().join(','))return;
     const validated=checkedBatch(payload,current),checked=validated.checked;
+    photos?.(payload);
     validated.prepared.forEach(p=>profiles.set(id(p.id),p));checked.links.forEach((own,old)=>links.set(old,own));checked.missing.forEach(key=>missing.add(key));
     if(check)check.status=checked.links.size?'updated':'unchanged';
    }).catch(error=>{

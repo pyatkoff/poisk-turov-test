@@ -29,6 +29,16 @@ function fixture(){
  return {state,scripts,warm,invoke,resolve,calls,messages};
 }
 (async()=>{
+ for(const hidden of [true,false]){
+  for(const effectiveType of ['slow-2g','2g','4g']){
+   const x=fixture();x.state.document.hidden=hidden;
+   x.state.window.navigator={connection:{effectiveType}};
+   x.warm();x.warm();
+   assert.equal(x.scripts.length,hidden||effectiveType!=='4g'?0:1,'respect visibility and slow connections');
+   const pending=x.invoke('A');assert.equal(x.scripts.length,1,'an explicit click always proceeds');
+   x.resolve();await pending;assert.deepEqual(x.calls,['A']);
+  }
+ }
  {
   const x=fixture();x.state.window.navigator={connection:{saveData:true}};
   x.warm();x.warm();

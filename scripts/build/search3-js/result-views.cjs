@@ -124,7 +124,7 @@ function resultController(version,url,count,connect,install){
  // or price request can run here. Keep the compact cascade until submission.
  function intent(ev){
   if(!ev.isTrusted||pending||document.hidden||navigator.connection?.saveData
-     ||['slow-2g','2g'].includes(navigator.connection?.effectiveType))return;
+     ||['slow-2g','2g','3g'].includes(navigator.connection?.effectiveType))return;
   prepare().catch(()=>{});
  }
  const button=$('#search-form .search-submit');
