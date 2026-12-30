@@ -1,0 +1,94 @@
+name: PRICE historical two partial days rehearsal only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-rollup-rehearse-two-partial-20261230.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2010846ee8527260811b07d6da5a442ab6a5c6df'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Rehearse two original partial dates without committing
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" 'python3 -I -' <<'AUDIT_PY'
+          import datetime as dt, json, os, pathlib, pwd, re, stat, subprocess, hashlib, fcntl, signal, time
+          UTC=dt.timezone.utc
+          def now(): return dt.datetime.now(UTC)
+          def need(ok,label):
+              if not ok: raise RuntimeError(label)
+          def read(p,lim):
+              st=p.lstat();need(not p.is_symlink() and stat.S_ISREG(st.st_mode) and st.st_size<=lim,'file_guard')
+              return p.read_bytes()
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def blob(b): return hashlib.sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
+          def parse_time(t): return dt.datetime.fromisoformat(t.replace('Z','+00:00'))
+          try:
+              root=pathlib.Path.home()/'.anytour-price-result'
+              need(pwd.getpwuid(os.getuid()).pw_name=='anytoour' and root.resolve()==root and root.stat().st_uid==os.getuid(),'account')
+              release=read(root/'active-release',256).decode().strip();need(release=='83f83d59bf8a1a4db69b3f3bde92c1e79b23f380','release')
+              pkg=root/'releases'/release;need(pkg.resolve()==pkg,'package')
+              for name,expected in {'rolling-publication.py':'d7c7a23d805110112569d4b2d5265f50f9a82678','rolling-digest.php':'41c3b9868fce6f036b24be5170ec9e3173388dc5','apply-rolling-result.php':'e87141693521713e60c9a61d75d3ba83222e3058','return-vps-host-key.pub':'c69fdb118087b80ed4baf968a4bb7d9a49ec5cee'}.items():
+                  need(blob(read(pkg/name,262144))==expected,'package_pin')
+              db=pathlib.Path.home()/'www/anytoour.ru/data/db-v1.php';need(digest(read(db,1048576))=='c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13','db_pin')
+              deadline=min(parse_time('2026-12-30T06:08:00Z'),now()+dt.timedelta(seconds=420))
+              native=pathlib.Path.home()/'hotel-price-monitor'/'last-collection.json'
+              n=json.loads(read(native,524288));need(n['state'] in ('collected','partial') and n['exit'] in (0,2) and parse_time(n['started_at'])>=parse_time('2026-12-30T05:15:00Z') and parse_time(n['finished_at'])<=now() and now()<deadline,'native_not_terminal_or_window')
+              marker=root/'publication-pending';journal=root/'publication.json'
+              with os.fdopen(os.open(root/'dispatch.lock',os.O_RDONLY|os.O_NOFOLLOW),'rb') as lock:
+                  need(stat.S_ISREG(os.fstat(lock.fileno()).st_mode) and os.fstat(lock.fileno()).st_uid==os.getuid(),'lock_guard')
+                  fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                  need(digest(read(marker,256))=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046','marker_changed')
+                  j=read(journal,1048576);need(digest(j)=='428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6','journal_changed')
+                  for day,upper,observations in [('2026-12-10','22509422',797472),('2026-12-12','23991809',766969)]:
+                      timeout=min(180,(deadline-now()).total_seconds()-10);need(timeout>30,'window_ended')
+                      start=time.monotonic()
+                      with subprocess.Popen(['python3','-B',str(pkg/'rolling-publication.py'),'rehearse','--day',day],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) as p:
+                          try:
+                              stdout,stderr=p.communicate(timeout=timeout)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(p.pid,signal.SIGTERM)
+                              try: p.communicate(timeout=5)
+                              except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL);p.communicate()
+                              print('PRICE_REHEARSAL_STOP '+json.dumps({'day':day,'reason':'timeout','writes':0,'supplier_calls':0}),flush=True);raise SystemExit(2)
+                      if p.returncode!=0:
+                          msg=stderr.decode('utf-8','replace')
+                          reason=next((x for x in ['SOURCE_WATERMARK','WOULD_REMOVE_HISTORY','STORED_RESULT_DIGEST','DATABASE','candidate is stale','dependency failed'] if x in msg),'rehearsal_failed')
+                          print('PRICE_REHEARSAL_STOP '+json.dumps({'day':day,'exit':p.returncode,'reason':reason,'seconds':round(time.monotonic()-start,2),'writes':0,'supplier_calls':0}),flush=True);raise SystemExit(2)
+                      prefix=b'PRICE_ROLLING_REHEARSED '
+                      lines=[x for x in stdout.splitlines() if x.startswith(prefix)]
+                      need(len(lines)==1 and len(lines[0])<16384,'receipt')
+                      r=json.loads(lines[0][len(prefix):]);need(r.get('date')==day and r.get('source',{}).get('upper_id')==upper and r.get('source',{}).get('observations')==observations,'source_changed')
+                      datasets=r.get('datasets',{});need(set(datasets)=={'exact','coarse'} and all(v.get('old_only')==0 for v in datasets.values()),'history_guard')
+                      need(digest(read(journal,1048576))==digest(j) and digest(read(marker,256))=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046','snapshot_changed')
+                      print('PRICE_REHEARSAL_DAY '+json.dumps({'day':day,'source':r['source'],'datasets':datasets,'seconds':round(time.monotonic()-start,2),'writes':0,'supplier_calls':0}),flush=True)
+              print('PRICE_REHEARSAL_TWO_OK')
+          except (RuntimeError,BlockingIOError) as e:
+              print('PRICE_REHEARSAL_REFUSED '+(str(e) if isinstance(e,RuntimeError) else type(e).__name__))
+              raise SystemExit(2)
+          AUDIT_PY
