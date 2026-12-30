@@ -15,7 +15,7 @@ function inline(source){
 function ranges(base,full){
  // Offsets and slices both use JS strings. Short matches cost more than
  // leaving the declarations to gzip. Bound the work on repetitive input.
- const width=80,lookup=new Map(),parts=[];
+ const width=92,lookup=new Map(),parts=[];
  for(let i=0;i<=base.length-width;i++){
   const key=base.slice(i,i+width);
   if(!lookup.has(key))lookup.set(key,i);
@@ -47,7 +47,7 @@ function restore(base,parts){
 // Compress only the literal gaps between the copied form ranges. Codes are
 // two UTF-8 bytes and one UTF-16 unit. Never reinterpret an existing code.
 function unpack(parts,words){
- return parts.map(s=>typeof s==='string'?s.replace(/[\u0100-\u02ff]/g,c=>words[c.charCodeAt(0)-256]):s);
+ return parts.map(s=>typeof s==='string'?s.replace(/[\u0100-\u03ff]/g,c=>words[c.charCodeAt(0)-256]):s);
 }
 function packedParts(parts,grouped=false){
  // Literal runs only, not a CSS parser. Keep repeated class names and
@@ -56,19 +56,24 @@ function packedParts(parts,grouped=false){
  const counts=new Map();
  for(const part of parts){
   if(typeof part!=='string')continue;
-  if(/[\u0100-\u02ff]/.test(part))return null;
+  if(/[\u0100-\u03ff]/.test(part))return null;
   for(const word of part.match(tokens)||[])counts.set(word,(counts.get(word)||0)+1);
  }
  // Estimate the benefit after dictionary storage, then check real gzip.
  const gain=word=>(word.length-2)*counts.get(word)-word.length-3;
- const words=[...counts.keys()].filter(w=>gain(w)>0).sort((a,b)=>gain(b)-gain(a)).slice(0,512);
+ const words=[...counts.keys()].filter(w=>gain(w)>0).sort((a,b)=>gain(b)-gain(a)).slice(0,768);
  if(!words.length)return null;
+ // Stop before Cyrillic. Reserve all 768 codes even for short dictionaries
+ // so that a literal in the range always forces the plain representation.
  // Select by gain first, then place shared prefixes together for gzip.
  if(grouped)words.sort();
  const codes=new Map(words.map((word,i)=>[word,String.fromCharCode(i+256)]));
  const packed=parts.map(s=>typeof s==='string'?s.replace(tokens,w=>codes.get(w)||w):s);
  assert.deepEqual(unpack(packed,words),parts);
- return '('+unpack.toString()+')('+JSON.stringify(packed)+','+JSON.stringify(words)+')';
+ // Neither tokenizer accepts spaces. A single delimited string avoids
+ // hundreds of separately quoted JS literals on the first result.
+ assert.deepEqual(words.join(' ').split(' '),words);
+ return '('+unpack.toString()+')('+JSON.stringify(packed)+','+JSON.stringify(words.join(' '))+'.split(" "))';
 }
 function compileStyles(entry,form,mobile,styles,controls){
  const base=inline(form)+'\n'+inline(mobile);

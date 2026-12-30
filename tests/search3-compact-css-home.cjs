@@ -87,6 +87,28 @@ assert.equal(compactFormDeclarations('@media(screen){' + earlier + later + '}'),
   '@media(screen){' + later + '}');
 const narrow = body => '@media(max-width:760px){' + body + '}';
 const field = '.search-field{display:flex;padding:5px}';
+const buttonSheet = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+const columns = '.search-primary{grid-template-columns:1fr 1.4fr}';
+const tracks = list => '#search-form .search-primary{grid-template-columns:' + list + '}';
+const pinnedGrid = tracks('minmax(0,1.1fr) minmax(142px,.75fr) minmax(0,1fr)');
+assert.equal(compactHomeCSS(buttonSheet + narrow(columns) + pinnedGrid), buttonSheet + pinnedGrid);
+for (const prefix of ['', tag('other')]) {
+  const raw = prefix + columns + pinnedGrid;
+  assert.equal(compactFormDeclarations(raw), raw);
+}
+for (const rule of [narrow(pinnedGrid), tracks('minmax(0,var(--width))'), tracks('minmax(20vw,1.4fr)'),
+  tracks('subgrid'), tracks('minmax(0,1fr) repeat(auto-fit,1fr)'), tracks('minmax(0,-1fr)')]) {
+  const raw = buttonSheet + columns + rule;
+  assert.equal(compactHomeCSS(raw), raw);
+}
+for (const pair of [['.quick-field', 'border', '1px solid #999', '1px solid #dbe2ef'],
+  ['.search-actions', 'justify-content', 'space-between', 'flex-end']]) {
+  const [name, prop, old, current] = pair;
+  const late = '#search-form ' + name + '{' + prop + ':' + current + '}';
+  const start = name + '{' + prop + ':' + old + '}';
+  assert.equal(compactHomeCSS(buttonSheet + start + late), buttonSheet + late);
+  assert.equal(compactFormDeclarations(start + late), start + late);
+}
 const scoped = '#search-form .search-field{display:grid;padding:8px}';
 assert.equal(compactFormDeclarations(narrow(field) + scoped), scoped);
 assert.equal(compactFormDeclarations(narrow(field + scoped)), narrow(scoped));
@@ -268,6 +290,19 @@ if (process.argv[2]) {
       assert(!bundle.includes(name), file + ': review result-only CSS for ' + name);
   }
   assert(served.startsWith(tag(full)));
+  const oldHover = '.quick-stars button:hover{background:#f1f4ff;border-color:#9eace1}';
+  assert(full.includes(oldHover) && !served.includes(oldHover));
+  const mark = '#search-form .quick-stars button[aria-pressed=true]::before{content:none}';
+  assert(served.includes(mark) && served.includes('#search-form .quick-stars button[aria-pressed=true]{'));
+  assert(served.includes('.quick-stars button{border-radius:10px}'));
+  for (const raw of [tag('different') + served.slice(tag(full).length), served.replace(mark, '')]) {
+    assert(compactHomeCSS(raw + oldHover).includes(oldHover));
+  }
+  const newHover = '.quick-stars button:hover{transform:scale(1.05)}';
+  assert(compactHomeCSS(served + newHover).includes(newHover));
+  const markup = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/index.html'), 'utf8');
+  assert.equal(markup.split('class="quick-stars"').length, 2);
+  assert.match(markup, /<form id="search-form"[^>]*>(?:(?!<\/form>)[^])*?class="quick-stars"/);
   assert.equal(compactHomeCSS(served), served, 'the final variant must already be compact');
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');
   const controls = fs.readFileSync(path.join(visual, 'home-mobile-v1.css'), 'utf8');

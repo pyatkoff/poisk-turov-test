@@ -115,10 +115,16 @@ const legacyPickerSelectors = new Set([
   '.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'
 ]);
 
+const buttonFormStamp = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+
+const screenFallback = '@media screen{@font-face{font-family:S3;src:local(Arial),local("Liberation Sans"),local(Roboto);font-display:swap}'
+  + 'html body.at-home-page,html body.form-visible.results-pristine-active{--at-font:InterHome,Inter,S3,sans-serif}}';
+
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
-  const buttonForm = code.startsWith('/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n');
+  const buttonForm = code.startsWith(buttonFormStamp);
+  if (buttonForm && code.endsWith(screenFallback)) code = code.slice(0, -screenFallback.length);
   const tree = css.parse(code, { ...strict, positions: true });
   function excludedFromHome(selector) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
@@ -183,7 +189,12 @@ function compactHomeCSS(code) {
     const rest = output.slice(0, start.offset) + output.slice(end.offset);
     if (!rest.includes('verification-spin') && !output.slice(start.offset, end.offset).includes('/*')) output = rest;
   }
-  return joinFormMedia(compactFormDeclarations(output));
+  const result = joinFormMedia(compactFormDeclarations(output));
+  // Limit the local fallback to screens showing the verified empty form.
+  // Keep both web families ahead of it, including Inter's extended ranges.
+  // The local face can serve multiple sizes without another network request.
+  if (!buttonForm || !result.startsWith(buttonFormStamp + '@font-face{')) return result;
+  return result + screenFallback;
 }
 
 // Filtering the results can leave consecutive copies of the same media
@@ -236,7 +247,36 @@ function compactFormDeclarations(code) {
     ['font-size', /^(?:\d+|\d*\.\d+)rem$/],
     ['grid-template-columns', /^repeat\(2,minmax\(0,1fr\)\)$/]
   ]);
+  const marker = '/* Search3 base */';
+  const boundary = code.indexOf(marker);
+  const combined = boundary > 0 && code.startsWith('@font-face{')
+    && code.startsWith('/* Search3 home ', boundary + marker.length);
+  // The pinned button form always places these grids under #search-form.
+  // Its later id-scoped rules also supersede the old mobile track lists.
+  // Do not change the full cascade used for results and review builds.
+  const buttonForm = code.startsWith(buttonFormStamp) || combined && code.startsWith(buttonFormStamp, boundary + marker.length);
+  // The pinned grid has only one category picker. Its #search-form rules
+  // set the button background, border and pressed state at higher specificity
+  // (even on hover) and remove the old check mark. Keep layout and sizing.
+  const starStates = buttonForm && [
+    '#search-form .quick-stars button{min-width:0;min-height:44px;font-size:.875rem;padding:8px 4px;border:1px solid var(--line);border-radius:9px;background:#fff;font-weight:400;color:var(--ink)}',
+    '#search-form .quick-stars button[aria-pressed=true]{background:var(--soft-blue);border-color:var(--brand);color:var(--brand);font-weight:650}',
+    '#search-form .quick-stars button[aria-pressed=true]::before{content:none}'
+  ].every(rule => code.includes(rule));
+  const obsoleteStars = new Set([
+    '.quick-stars button[aria-pressed=true]{background:white;font-weight:650}',
+    ".quick-stars button[aria-pressed=true]:before{content:'✓';font-size:12px}",
+    '.quick-stars button[aria-pressed=true]:hover{background:#EFF3FF}',
+    '.quick-stars button{border-color:#d3dceb}',
+    '.quick-stars button:hover{background:#f1f4ff;border-color:#9eace1}',
+    '.quick-stars button[aria-pressed=true],.quick-stars button[aria-pressed=true]:hover{background:var(--brand);border-color:var(--brand);color:#fff}',
+    '.quick-stars button[aria-pressed=true]{background:var(--soft-blue);border-color:#b7c7f4;color:var(--brand)}'
+  ]);
+  const track = /^(?:minmax\((?:0|\d+px),(?:\d+|\d*\.\d+)fr\)|(?:\d+|\d*\.\d+)(?:px|fr))$/;
   function stable(property, value) {
+    if (buttonForm && property === 'grid-template-columns' && value.split(' ').every(v => track.test(v))) return true;
+    if (buttonForm && property === 'justify-content' && value === 'flex-end') return true;
+    if (buttonForm && property === 'border' && /^1px solid #[a-f\d]{6}$/i.test(value)) return true;
     if (layout.get(property)?.test(value)) return true;
     if (property === 'grid-template-columns')
       return value.split(' ').every(track => /^(?:minmax\(0,1fr\)|(?:\d+|\d*\.\d+)(?:px|fr))$/.test(track));
@@ -251,10 +291,6 @@ function compactFormDeclarations(code) {
   // A later rule matching the same selector under the form id also beats
   // the bare selector. Keep the scope closed to the audited template names.
   const formControl = /^\.(?:search-(?:field|primary|secondary|actions|submit|edit-note)|field-(?:label|control)|quick-(?:stars|field|category))(?: button| strong| legend)?$/;
-  const marker = '/* Search3 base */';
-  const boundary = code.indexOf(marker);
-  const combined = boundary > 0 && code.startsWith('@font-face{')
-    && code.startsWith('/* Search3 home ', boundary + marker.length);
   const copies = new Set();
   function simpleList(names) {
     // One unsupported selector can invalidate the whole list. Allow
@@ -278,6 +314,11 @@ function compactFormDeclarations(code) {
         continue;
       }
       if (rule.type !== 'Rule' || rule.prelude?.type !== 'SelectorList' || text(rule).includes('/*')) continue;
+      if (starStates && obsoleteStars.has(text(rule))) {
+        edits.push([rule.loc.start.offset, rule.loc.end.offset, '']);
+        removed++;
+        continue;
+      }
       const declarations = rule.block.children.toArray();
       if (!declarations.every(d => d.type === 'Declaration')) continue;
       const selector = text(rule.prelude);

@@ -3,6 +3,22 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {initialFormWork,formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
 const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {directDestination}=require('../scripts/build/search3-js/live-views.cjs');
+// The waiting view belongs to home. Direct search must still fetch resorts,
+// debounce lookups and display a genuine country error outside the picker.
+{
+ const source=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8');
+ assert.throws(()=>directDestination(source),/LIVE entry guard/);
+ const live=source.replace(/const homeFormOnly=[^;]+;/,
+  "if(window.V2_CONFIG.search3FormOnly)throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
+ const entry=directDestination(live);
+ assert(!entry.includes('homeDestinationWaitingForCatalogue'));
+ assert(entry.includes('if(false||!countryNames[country]||q.length<2)'));
+ assert(entry.includes('if(!false&&!Array.isArray(data.catalog.regions[destinationChoice.country]))loadResorts'));
+ assert(entry.includes('const waiting=false;'));
+ assert.throws(()=>directDestination(live.replace('homeFormOnly&&!catalogReady&&Boolean(catalogDeparture)','!catalogReady')),/LIVE controller boundary/);
+ assert.throws(()=>directDestination(live+'\nconst alias=homeDestinationWaitingForCatalogue;'),/review destination waiting callers/);
+}
 // Only the navigation-only home omits the inventory-dependent button.
 // Use its real icon emitter to check the mobile breakpoint and fallback.
 {
@@ -191,6 +207,9 @@ async function check(source,expected,pruned){
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
   if(name==='entry-app-v1'||name==='home-form-v1'){
+   assert.equal(code.includes('class="secondary" data-action="retry-countries">Повторить загрузку направлений'),name==='home-form-v1',
+    name+' landing destination waiting view');
+   assert(code.includes('class="text-button" data-action="retry-countries"')&&code.includes('retry-resorts'),name+' catalog recovery');
    for(const helper of ['syncDestinationViewport','rememberUIRoute','hotelCountText','countMatchingHotels','paintGeneratedRoots'])
     assert(!code.includes('function '+helper+'('),name+' callback '+helper);
    assert(code.includes('#budget-error')&&code.includes('#budget-summary')&&code.includes('#meal-result-preview'));

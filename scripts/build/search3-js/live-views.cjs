@@ -197,12 +197,31 @@ function preserveDepartureDraft(source){
  const explicitDestination=state.hasSearched?null:draftDestination;
  const previousDestination=state.hasSearched?null:currentDraftDestination();`);
 }
+// The direct LIVE controller has already rejected the navigation-only
+// form. A function returning a constant still leaves all four call sites
+// and the landing page's country-retry markup in the minified picker.
+// Only fold the calls after partitioning so deferred module ABIs stay put.
+function directDestination(source){
+ assert(source.includes("throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;"),
+  'direct destination requires the LIVE entry guard');
+ let code=replaceOnce(source,`function homeDestinationWaitingForCatalogue(){
+ return homeFormOnly&&!catalogReady&&Boolean(catalogDeparture);
+}`,'');
+ const call='homeDestinationWaitingForCatalogue()';
+ for(const prefix of ['if(!destinationCountryList&&!','if(','if(!','const waiting=']){
+  code=replaceOnce(code,prefix+call,prefix+'false');
+ }
+ assert(!code.includes('homeDestinationWaitingForCatalogue'),'review destination waiting callers');
+ return code;
+}
 async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter,entryNames=privateNames){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
  const compact=async (code,form=false)=>{
+  if(form)code=directDestination(code);
   const result=await terser.minify(code.replaceAll("window.V2_CONFIG?.search3ContactMode==='messenger-only'","true"),{
    compress:{defaults:false,inline:form,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
+    ...(form?{reduce_funcs:true,arrows:true,computed_props:true,loops:true,switches:true,properties:true,negate_iife:true}:{}),
     reduce_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
    mangle:{toplevel:false,eval:false,properties:false},keep_fnames:form?entryNames:privateNames,keep_classnames:true,
    format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_quoted_props:true,keep_numbers:true}
@@ -237,4 +256,4 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  const entry=await require('./result-views.cjs').splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
-module.exports={splitLive,partition,modalForm,preserveDepartureDraft};
+module.exports={splitLive,partition,modalForm,preserveDepartureDraft,directDestination};
