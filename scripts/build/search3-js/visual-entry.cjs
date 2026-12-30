@@ -192,7 +192,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function homeIcons(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='6a5dcc9e0df171a09ee419e16c61b716722174a0a61ff139bbdce6c1a2bcb3cb'
+ if(hash(code)!=='c6980ef98d9c367d4b822f726128784024c3dcee314ac0216f51685946a7d076'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  const start=code.indexOf('{',code.indexOf('const paths ='));
