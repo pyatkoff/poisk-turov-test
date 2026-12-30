@@ -460,7 +460,8 @@ async function build(root){
  const parents=[appOwner.sha256,config.sha256,bridge.sha256,liveData.sha256,contact.sha256,...units.map(hash)];
  const {app,view,version,moved,entry}=await require('./live-views.cjs').splitLive(
   appSource,parents,retainedNames(appOwner.private_function_bindings),groupBlockConstants,units,
-  fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'));
+  fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'),
+  fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'));
  function writeView(name,code){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);

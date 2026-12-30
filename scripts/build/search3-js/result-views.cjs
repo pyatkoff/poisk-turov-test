@@ -263,7 +263,7 @@ function fixedModalState(source){
  for(const [a,b] of edits.reverse())source=source.slice(0,a)+'(void 0)'+source.slice(b);
  return source;
 }
-async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}){
+async function splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight}){
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
  // transition. The full list sort and paint are needed only after mount.
@@ -275,8 +275,12 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  const marker='void ('+resultController.toString()+');';
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
  const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
- const version=hash(JSON.stringify([hash(app),hash(panel),bind,args,actions]));
- const view=panel+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
+ // The only flight reference retained on the clean entry is a callback
+ // passed to the selected-tour factory. Never evaluate flight UI at boot.
+ const rest=replaceOnce(core,'const flightDateText = s=>{const iso=window.AnyTourFlightDisplayV1.calendarDay(s);', '');
+ if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(rest))throw Error('Unexpected early flight dependency');
+ const version=hash(JSON.stringify([hash(app),hash(panel),hash(flight),bind,args,actions]));
+ const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
  const url="visualResource('result-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
@@ -286,6 +290,6 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  // If no cards have ever been painted, cancel must paint that snapshot.
  initial=replaceOnce(initial,'updateSearchUI();collapseSearch();renderFilters();updateURL();',
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
- return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
+ return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
 module.exports={splitResults,deferHotelActions,fixedModalState};

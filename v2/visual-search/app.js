@@ -1902,7 +1902,7 @@ function renderHotelDetails(pendingOwner=null,reveal=null){
  const refreshContent=async()=>{
   let target,source;
   try{
-   if(!await data.refreshHotelContent([view.id])||!sameView())return;
+   if(!await data.refreshHotelContent([view.id],hotels.find(h=>h.id===view.id)?.raw)||!sameView())return;
    if(!current()&&!(modalType==='gallery'&&gallery.id===view.id&&modalHistory.at(-1)?.type==='hotel-details'))return;
    target=hotels.find(h=>h.id===view.id);source=target&&data.hotelPresentation?.(target.raw,state.search);
   }catch{return;}

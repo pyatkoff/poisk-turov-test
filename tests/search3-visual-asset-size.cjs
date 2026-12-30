@@ -138,11 +138,18 @@ async function disabledSourceAPI(file){
  const entry=fs.readFileSync(path.join(root,entryApp.target),'utf8');
  const result=fs.readFileSync(path.join(root,resultView.target),'utf8');
  const panel=fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8');
+ const flightOwner=fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8');
  assert.equal(entryApp.target,'visual-search/entry-app-v1.js');
  assert.equal(resultView.target,'visual-search/result-view-v2.js');
  assert.equal(entryApp.onDemand.target,resultView.target);
- assert(entry.startsWith('/* Search3 entryapp '+[liveApp.sha256,hash(panel),resultView.sha256].join(' ')+' */\n'));
- assert(result.startsWith(panel+'\n;\n'));
+ assert(entry.startsWith('/* Search3 entryapp '+[liveApp.sha256,hash(panel),hash(flightOwner),resultView.sha256].join(' ')+' */\n'));
+ assert(result.startsWith(panel+'\n;\n'+flightOwner+'\n;\n'));
+ assert(!entry.includes('AnyTourFlightPickerV18'));
+ const resultContext={window:{}};
+ vm.runInNewContext(result,resultContext);
+ assert.equal(typeof resultContext.window.AnyTourFlightPickerV18.pairSummary,'function');
+ assert.equal(resultContext.window.AnyTourFlightDisplayV1.calendarDay('2026-10-13'),'2026-10-13');
+ assert.equal(resultContext.window.AnyTourResultViewV1.version,entryApp.onDemand.version);
  assert(entry.includes(resultView.sha256.slice(0,12)));
  assert(entry.includes(entryApp.onDemand.version)&&result.includes(entryApp.onDemand.version));
  for(const name of ['createResultPanel','renderReadyResults','renderResultCards','renderHotelDetails','openFilters','renderGallery'])
@@ -150,6 +157,7 @@ async function disabledSourceAPI(file){
  for(const name of ['renderResults','renderResultHeadings','refreshResultPickerPreviews','openDates','mergeSearchResults','prepareSearchRun','bootRealData','openGuests'])
   assert(!entryApp.onDemand.moved.includes(name),name);
  assert(entryApp.gzip<liveApp.gzip*.66,'keep initial controller at least a third smaller');
+ // Keep the original result budget even though the view now carries the flight display.
  assert(entryApp.gzip+resultView.gzip<(liveApp.gzip+zlib.gzipSync(panel,{level:9}).length)*1.06,
   'limit JS after loading the result page');
  const liveData=manifest.liveData,fullData='prototype-search/data.js';

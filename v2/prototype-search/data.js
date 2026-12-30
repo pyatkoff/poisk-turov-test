@@ -14,7 +14,7 @@
   let calendarWindowBytes=0,calendarVersion=0;
   let generation = searchGenerationSeed(), searchId = 0, timer = null, notify = () => {}, raw = [], context = null, searchParams = null, activeSearch = null, activeVerification = null, currentSupplierScope = null;
   const owner = root.Search3CanonicalProfilesV1.create(() => publish());
-  const localContents=new Map(),localContentReads=new Map(),localContentAttempted=new Set();
+  const localContents=new Map(),localContentReads=new Map(),localContentAttempted=new Map();
   const localContentQueue=[];let localContentWorkers=0;
   const contentFields=['name','country','region','subRegion','category','rating','description','primaryImage','images','photoDetails','hotelInformation','descriptionSections','coordinates','address','place','build','repair','square'];
   async function readRoomLayouts(ids){
@@ -44,13 +44,26 @@
     return path.startsWith('/_preview/search3-next-candidate/')? '/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php'
       :path.startsWith(local)?local+'data/local-tv-catalog-read-v1.php':null;
   }
-  async function refreshHotelContent(ids){
+  async function refreshHotelContent(ids,displayed=null){
+    // Only the first room opening can reuse a just-published result profile.
+    // Explicit reads, missing IDs and failures always go back to the reader.
+    if(displayed&&ids.length===1){
+      const id=ids[0],stamp=localContentAttempted.get(id),saved=localContents.get(id),age=Date.now()-stamp;
+      if(stamp&&age>=0&&age<3000&&Number(displayed.anytourHotelId||displayed.id)===id
+        &&saved&&displayed.localHotelId===saved.localHotelId&&displayed.localContentRevision===saved.localContentRevision){
+        localContentAttempted.set(id,0);
+        return false;
+      }
+    }
+    return readHotelContent(ids);
+  }
+  async function readHotelContent(ids,automatic=false){
     const target=localContentEndpoint();if(!target)return false;
     const wanted=[...new Set(ids)].filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,100);
     if(!wanted.length)return false;
     const epoch=generation,pending=new Set();
     const requested=wanted.filter(id=>{const task=localContentReads.get(epoch+':'+id);if(task)pending.add(task);return !task;});
-    // A result batch and an explicit hotel read share only their pending IDs.
+    for(const id of requested)if(localContentAttempted.get(id))localContentAttempted.set(id,0);
     const task=requested.length?(async()=>{
       const query=new URLSearchParams();requested.forEach(id=>query.append('oldLocalHotelIds[]',String(id)));
       const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
@@ -79,7 +92,11 @@
         }
         for(const id of payload.missingIds){if(!requested.includes(id)||seen.has(id))throw new Error('Invalid missing LOCAL content');seen.add(id);}
         if(seen.size!==requested.length||new Set(payload.links.map(link=>link.tourvisorHotelId)).size!==items.size)throw new Error('Incomplete LOCAL response');
-        updates.forEach((content,id)=>localContents.set(id,content));return [...updates.keys()];
+        updates.forEach((content,id)=>{
+          localContents.set(id,content);
+          if(automatic)localContentAttempted.set(id,Date.now());
+        });
+        return [...updates.keys()];
       }catch{return [];}finally{clearTimeout(timeout);}
     })().finally(()=>{for(const id of requested){const key=epoch+':'+id;if(localContentReads.get(key)===task)localContentReads.delete(key);}}):Promise.resolve([]);
     requested.forEach(id=>localContentReads.set(epoch+':'+id,task));pending.add(task);
@@ -89,13 +106,13 @@
   function queueHotelContent(rows){
     if(!localContentEndpoint())return;
     const ids=rows.map(h=>h.id).filter(id=>!localContentAttempted.has(id));
-    ids.forEach(id=>localContentAttempted.add(id));const epoch=generation;
+    ids.forEach(id=>localContentAttempted.set(id,0));const epoch=generation;
     for(let start=0;start<ids.length;start+=100)localContentQueue.push({ids:ids.slice(start,start+100),epoch});
     pumpHotelContent();
   }
   function pumpHotelContent(){
     while(localContentWorkers<2&&localContentQueue.length){const work=localContentQueue.shift();if(work.epoch!==generation)continue;
-      localContentWorkers++;refreshHotelContent(work.ids).then(changed=>{if(changed&&work.epoch===generation)publish();})
+      localContentWorkers++;readHotelContent(work.ids,true).then(changed=>{if(changed&&work.epoch===generation)publish();})
         .finally(()=>{localContentWorkers--;pumpHotelContent();});
     }
   }
@@ -1906,7 +1923,7 @@
     const present=()=>rows.map(raw=>hotel(raw,{country})),initial=present();
     // Optional saved content must not delay verified suggestions or ID restore.
     // Reproject the same canonical rows only for the current lookup/generation.
-    Promise.resolve().then(()=>signal?.aborted||epoch!==generation?false:refreshHotelContent(rows.map(h=>h.id)))
+    Promise.resolve().then(()=>signal?.aborted||epoch!==generation?false:readHotelContent(rows.map(h=>h.id)))
       .then(changed=>{if(changed&&!signal?.aborted&&epoch===generation&&typeof onContent==='function')onContent(present());})
       .catch(()=>{});
     return initial;

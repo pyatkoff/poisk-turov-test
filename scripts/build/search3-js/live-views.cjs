@@ -183,7 +183,7 @@ function viewController(version,url,count,connect){
  }
  return [warm,...Array.from({length:count},(_,i)=>(...args)=>invoke(i,args))];
 }
-async function splitLive(source,pins,privateNames,group,units,panel){
+async function splitLive(source,pins,privateNames,group,units,panel,flight){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
  const compact=async code=>{
@@ -211,7 +211,7 @@ async function splitLive(source,pins,privateNames,group,units,panel){
  const guard='const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;';
  start=replaceOnce(start,guard,"if(!window.AnyTourPublicConfigV1?.valid||window.V2_CONFIG?.search3PublicEntry!=='live'||window.V2_CONFIG.search3ContactMode!=='messenger-only'||window.V2_CONFIG.search3FormOnly||data.live!==true||data.preview!==false||data.scenario!=='live')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
  const app='/* Search3 liveapp '+[...pins,hash(view)].join(' ')+' */\n'+await compact(start);
- const entry=await require('./result-views.cjs').splitResults({start,app,compact,partition,replaceOnce,hash,panel});
+ const entry=await require('./result-views.cjs').splitResults({start,app,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
 module.exports={splitLive,partition,modalForm};

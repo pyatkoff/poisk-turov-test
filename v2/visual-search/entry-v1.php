@@ -170,6 +170,18 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
                 ['', '', 'face{', '}', ':', 'url(/visual-search/'], $faces[0]);
             if (str_contains($tags[0], $compact)) $css = substr($css, strlen($faces[0]));
         }
+        // The deployed DS2 footer shares a sheet with two older footers.
+        // Remove their blocks only for the inspected stylesheet/template
+        // pair. Newer templates and the external CSS keep every rule.
+        if ($file === 'site-footer-v1.css'
+            && $digest === 'a93168eb578ff26105fd467c5261ccdfe9c12a40323707dbdd75310d3ca44bab') {
+            $footer = dirname(__DIR__) . '/site-footer-v1.php';
+            if (is_file($footer) && !is_link($footer) && is_readable($footer)
+                && hash_file('sha256', $footer) === 'bf21442d0012437ef35c6a014a232e0e262f958cc238960c3a16b473ff3ba71d') {
+                $lines = explode("\n", $css);
+                $css = implode('', array_filter($lines, static fn($line) => str_contains($line, '.ds2-site-footer')));
+            }
+        }
         $style = '<style data-search3-sheet="' . $url . '">' . $css . '</style>';
         if ($index < 3) $tags[$index] = $style;
         else $shell .= $style;
@@ -240,10 +252,29 @@ function v2_visual_search_home_parts(array $config, array $siteParams = [], bool
         $styles = v2_visual_search_home_styles($assets[0], $versions);
         if ($styles !== null) [$assets[0], $shell] = $styles;
     }
+    $font = str_contains($form, ' data-search3-empty') ? v2_visual_search_ui_font(true, true) : '';
+    if ($shell !== null) {
+        // Only hint the faces actually selected by this installation. Keep
+        // the desktop cover and the existing script/catalogue hints first.
+        $fonts = [];
+        foreach (['inter-home-ru-v1', 'inter-form-v1'] as $name) {
+            $url = '/visual-search/assets/' . $name . '.woff2';
+            if (str_contains($font, 'url(' . $url . ')')) {
+                $fonts[] = '<link rel="preload" as="font" href="' . $url
+                    . '" crossorigin="anonymous" type="font/woff2" media="(max-width: 760px)">';
+            }
+        }
+        foreach ($assets[0] as $i => $tag) {
+            if (str_starts_with($tag, '<style ')) {
+                array_splice($assets[0], $i, 0, $fonts);
+                break;
+            }
+        }
+    }
     return [
         'shellStyles' => $shell,
         'head' => implode("\n", $assets[0]) . (str_contains($form, ' data-search3-empty')
-            ? '<style data-search3-home>' . v2_visual_search_ui_font(true, true)
+            ? '<style data-search3-home>' . $font
                 // Keep the hero, search, directions and all pickers eager. Native
                 // containment lets lower sections be laid out near the viewport.
                 . '@media(max-width:760px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
@@ -816,10 +847,12 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './result-view-v2.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v2.js'], 'entryapp', $versions);
         if ($progressive) {
-            $panel = v2_visual_search_public_asset_url('./filter-panel-v1.js', $config, $versions);
-            $html = v2_visual_search_replace($html, '<script src="' . $panel . '" defer></script>', '');
+            foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
+                $url = v2_visual_search_public_asset_url($owner, $config, $versions);
+                $html = v2_visual_search_replace($html, '<script src="' . $url . '" defer></script>', '');
+            }
             $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions);
             $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config, $versions);
             $html = str_replace('"' . $fullApp . '"', '"' . $entryApp . '"', $html);
@@ -852,6 +885,22 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // result pages vary by this hint. Keep cold deep links on one Latin face.
         $fromHome = ($receive ?? false) && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
             && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
+        // The landing page already requested the site PNG, versioned by its
+        // source SVG. Keep the standalone icon on mixed or partial installs.
+        if ($fromHome && function_exists('v2_render_site_favicon')) {
+            $svg = dirname(__DIR__) . '/favicon.svg';
+            $png = dirname(__DIR__) . '/favicon.png';
+            $source = '7cdf815174602ef786023e670064fdeb24a61378d97e6581e476c5eefe03d595';
+            $icon = '59c71717bab0f97c2fb12e8b44e6b9201423fb345986d182d605bf21a71e3402';
+            if (is_file($svg) && is_readable($svg) && hash_file('sha256', $svg) === $source
+                && (is_file($png) ? is_readable($png) && hash_file('sha256', $png) === $icon
+                    : is_file(dirname(__DIR__) . '/favicon.php'))
+                && is_readable(__DIR__ . '/assets/favicon.png')
+                && hash_file('sha256', __DIR__ . '/assets/favicon.png') === $icon) {
+                $html = str_replace('href="/visual-search/assets/favicon.png"',
+                    'href="/favicon.png?v=' . substr($source, 0, 16) . '"', $html);
+            }
+        }
         $font = v2_visual_search_ui_font(false, $emptyEntry || $fromHome);
         if ($font !== '') {
             $before = str_contains($html, '<style data-search3-base ') ? '<style data-search3-base ' : '</head>';

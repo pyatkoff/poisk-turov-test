@@ -329,6 +329,45 @@ test('automatic result content enrichment and explicit hotel refresh share the p
  assert.equal(h.localContentCalls.length,1);assert.equal(h.latest().find(hotel=>hotel.id===501).name,'LOCAL 501');
  assert.equal(h.calls.filter(call=>call.action==='search_start').length,1,'content refresh never starts another search');
 });
+test('room opening reuses one recent applied LOCAL revision per hotel, explicit refresh stays fresh',async()=>{
+ let time=Date.now(),rev=1;
+ const h=harness({clock:()=>time,api:action=>action==='search_results'?live(3):undefined,
+  localContent:ids=>localContentPayload(ids,{revision:rev})});
+ await h.start();await h.poll();await flush();
+ const [first,second,third]=h.latest().map(hotel=>hotel.raw);
+ assert.equal(first.localContentRevision,1);assert.equal(first.localHotelId,1501);
+ time+=2999;
+ assert.equal(await h.data.refreshHotelContent([501],first),false);
+ assert.equal(await h.data.refreshHotelContent([502],second),false);
+ assert.deepEqual(contentReadIds(h),[[501,502,503]]);
+ rev=2;
+ assert.equal(await h.data.refreshHotelContent([501],first),true,'reopening must revalidate');
+ assert.equal(await h.data.refreshHotelContent([503]),true,'an explicit read cannot be suppressed');
+ assert.equal(contentHotel(h,503).raw.localContentRevision,2);
+ assert.equal(await h.data.refreshHotelContent([503],third),true);
+ assert.deepEqual(contentReadIds(h),[[501,502,503],[501],[503],[503]]);
+});
+test('room profile reuse excludes stale, absent, failed, foreign and unapplied revisions',async()=>{
+ for(const mode of ['expired','backwards','stop','missing','failure','foreign-id','foreign-profile','old-revision','failed-recheck']){
+  let time=Date.now();
+  const h=harness({clock:()=>time,api:action=>action==='search_results'?live(1):undefined,
+   localContent:(ids,signal,calls)=>{
+    if(mode==='failure'&&calls.length===1||mode==='failed-recheck'&&calls.length===2)return {response:{ok:false}};
+    return localContentPayload(ids,{missing:mode==='missing'&&calls.length===1?[501]:[]});
+   }});
+  await h.start();await h.poll();await flush();
+  const shown={...h.latest()[0].raw};
+  if(mode==='expired')time+=3000;
+  if(mode==='backwards')time--;
+  if(mode==='stop')h.data.stop();
+  if(mode==='foreign-id')shown.anytourHotelId=502;
+  if(mode==='foreign-profile')shown.localHotelId=1502;
+  if(mode==='old-revision')shown.localContentRevision=0;
+  if(mode==='failed-recheck')assert.equal(await h.data.refreshHotelContent([501]),false);
+  assert.equal(await h.data.refreshHotelContent([501],shown),true,mode);
+  assert.equal(h.localContentCalls.length,mode==='failed-recheck'?3:2,mode);
+ }
+});
 for(const provider of ['anex','andromeda']){
  const source=provider==='anex'?directAnex:directAndromeda;
  const ref=id=>(provider==='anex'?'anex_online:':'offer_')+id.toString(16).padStart(64,'0');
