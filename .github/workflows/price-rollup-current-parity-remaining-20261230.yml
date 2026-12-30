@@ -1,0 +1,103 @@
+name: PRICE historical source and database full coverage read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-rollup-current-parity-remaining-20261230.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '02d3d5866e570b6127c490243cd35602521ca319'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify remaining 26 dates of the current rolling window
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" 'python3 -I -' <<'AUDIT_PY'
+          import datetime as dt, json, os, pathlib, pwd, re, stat, subprocess, tempfile, hashlib, fcntl, time
+          UTC=dt.timezone.utc
+          def now(): return dt.datetime.now(UTC)
+          def need(ok,label):
+              if not ok: raise RuntimeError(label)
+          def read(p,lim):
+              st=p.lstat();need(not p.is_symlink() and stat.S_ISREG(st.st_mode) and st.st_size<=lim,'file_guard')
+              return p.read_bytes()
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def blob(b): return hashlib.sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()
+          def parse_time(t): return dt.datetime.fromisoformat(t.replace('Z','+00:00'))
+          def identity(j):
+              out={}
+              for name,v in [('exact',j),('coarse',j['coarse'])]:
+                  need(isinstance(v['groups'],int) and isinstance(v['observations'],int) and 0<=v['groups']<=v['observations'] and re.fullmatch(r'[0-9a-f]{64}',v['sha256']),'digest_format')
+                  out[name]={k:v[k] for k in ('groups','observations','sha256')}
+              return out
+          try:
+              root=pathlib.Path.home()/'.anytour-price-result'
+              need(pwd.getpwuid(os.getuid()).pw_name=='anytoour' and root.resolve()==root and root.stat().st_uid==os.getuid(),'account')
+              release=read(root/'active-release',256).decode().strip();need(release=='83f83d59bf8a1a4db69b3f3bde92c1e79b23f380','release')
+              pkg=root/'releases'/release;need(pkg.resolve()==pkg,'package')
+              driver=pkg/'rolling-digest.php';need(blob(read(driver,65536))=='41c3b9868fce6f036b24be5170ec9e3173388dc5','digest_pin')
+              db=pathlib.Path.home()/'www/anytoour.ru/data/db-v1.php';need(digest(read(db,1048576))=='c1c841d38c62845bc36e559183da17e0411c1c5bdd909517ffc02b5fbb1e2f13','db_pin')
+              expected="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJlDSLISgwyCJ10lw7ELc1W0uUKjOJrBXMKL61kfgpFt"
+              hostkey=read(pkg/'return-vps-host-key.pub',256).decode().strip();need(hostkey==expected,'host_pin')
+              sshkey=root/'return_ed25519';m=sshkey.lstat()
+              need(not sshkey.is_symlink() and stat.S_ISREG(m.st_mode) and m.st_uid==os.getuid() and stat.S_IMODE(m.st_mode)==0o600,'identity_guard')
+              deadline=min(parse_time('2026-12-30T06:08:00Z'),now()+dt.timedelta(seconds=180))
+              native=pathlib.Path.home()/'hotel-price-monitor'/'last-collection.json'
+              n=json.loads(read(native,524288));need(n['state'] in ('collected','partial') and n['exit'] in (0,2) and parse_time(n['started_at'])>=parse_time('2026-12-30T05:15:00Z') and parse_time(n['finished_at'])<=now() and now()<deadline,'native_not_terminal_or_window')
+              marker=root/'publication-pending';journal=root/'publication.json'
+              with os.fdopen(os.open(root/'dispatch.lock',os.O_RDONLY|os.O_NOFOLLOW),'rb') as lock1, os.fdopen(os.open(root/'publication.lock',os.O_RDONLY|os.O_NOFOLLOW),'rb') as lock2:
+                  for l in (lock1,lock2):
+                      need(stat.S_ISREG(os.fstat(l.fileno()).st_mode) and os.fstat(l.fileno()).st_uid==os.getuid(),'lock_guard')
+                      fcntl.flock(l,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                  need(digest(read(marker,256))=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046','marker_changed')
+                  j=read(journal,1048576);need(digest(j)=='428c42c04b05fec712b79fa3deba5420fdded3277ac26dbb6cc842560a047de6','journal_changed')
+                  r=json.loads(j);need(r['version']==1 and len(r['dates'])==31,'journal_format')
+                  with tempfile.TemporaryDirectory(prefix='price-source-parity-ro-') as tmp:
+                      known=pathlib.Path(tmp)/'known_hosts';known.write_text('45.67.128.147 '+hostkey+'\n');os.chmod(known,0o600)
+                      args=['ssh','-4','-n','-T','-F','/dev/null','-i',str(sshkey),'-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=8','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=2','-o','HostKeyAlgorithms=ssh-ed25519','-o','StrictHostKeyChecking=yes','-o',f'UserKnownHostsFile={known}','-o','GlobalKnownHostsFile=/dev/null','fastuser@45.67.128.147']
+                      for day in ["2026-11-30","2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-12","2026-12-13","2026-12-14","2026-12-15","2026-12-16","2026-12-17","2026-12-18","2026-12-19","2026-12-21","2026-12-22","2026-12-23","2026-12-24","2026-12-25","2026-12-26","2026-12-27","2026-12-28"]:
+                          need((deadline-now()).total_seconds()>30,'window_ended')
+                          start=time.monotonic()
+                          p=subprocess.run(args+[f'manifest {day}'],capture_output=True,timeout=18,check=False)
+                          if p.returncode!=0:
+                              print('PRICE_SOURCE_PARITY_UNAVAILABLE '+json.dumps({'day':day,'exit':p.returncode,'writes':0,'supplier_calls':0}),flush=True);continue
+                          need(0<len(p.stdout)<=16384,'manifest_size')
+                          source=json.loads(p.stdout);need(source.get('contract')==1 and source.get('date')==day and source.get('source',{}).get('date')==day,'manifest_contract')
+                          when=parse_time(source['generated_at']);need(when.tzinfo is not None,'manifest_time')
+                          expected_source=identity(source)
+                          timeout=min(75,(deadline-now()).total_seconds()-10);need(timeout>0,'window_ended')
+                          q=subprocess.run(['php',str(driver),str(db),day],capture_output=True,check=False,timeout=timeout)
+                          need(q.returncode==0 and 0<len(q.stdout)<=16384,'digest_failed')
+                          actual_json=json.loads(q.stdout);need(actual_json['date']==day,'day_format')
+                          actual=identity(actual_json)
+                          print('PRICE_SOURCE_PARITY_DAY '+json.dumps({'day':day,'source_generated':when.isoformat(),'source_upper_id':source.get('source',{}).get('upper_id'),'journal_present':day in r['dates'],'journal_match':actual==r['dates'][day] if day in r['dates'] else None,'source_match':actual==expected_source,'actual':actual,'source':expected_source,'seconds':round(time.monotonic()-start,2),'writes':0,'supplier_calls':0}),flush=True)
+                  need(digest(read(journal,1048576))==digest(j) and digest(read(marker,256))=='9d8c89a78e3dd8fde9b79538719ce258f9176ed7b712b7e8bd6997213d332046','snapshot_changed')
+              print('PRICE_SOURCE_PARITY_REMAINING_OK')
+          except (RuntimeError,BlockingIOError,subprocess.TimeoutExpired) as e:
+              print('PRICE_SOURCE_PARITY_REFUSED '+(str(e) if isinstance(e,RuntimeError) else type(e).__name__))
+              raise SystemExit(2)
+          AUDIT_PY
