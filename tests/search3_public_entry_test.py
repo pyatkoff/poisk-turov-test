@@ -246,7 +246,7 @@ class PublicEntryTest(unittest.TestCase):
                         config = next(src for src in page.scripts if src and src.startswith("/visual-search/public-config-v1.js?"))
                         self.assertLess(page.resources.index(expected["href"]), page.resources.index(config))
 
-    def test_meal_catalog_preload_requires_clean_live_form_and_all_local_readers(self):
+    def install_compact_home(self):
         self.install_home()
         self.profile("live")
         # Exercise the actual inlined home and search branches. Both reorder script hints.
@@ -256,6 +256,39 @@ class PublicEntryTest(unittest.TestCase):
                             ("home-mobile-v1.css", "mobile-controls-v1.css")):
             digest = hashlib.sha256((self.visual / owner).read_bytes()).hexdigest()
             (self.visual / name).write_text("/* Search3 home " + digest + " */\n")
+
+    def test_home_cover_versions_are_read_once_and_rechecked_on_next_render(self):
+        self.install_compact_home()
+        jpeg, avif = "home-hero-v1-680.jpg", "home-hero-v1-680.avif"
+        for name in (jpeg, avif, "home-hero-v1.jpg", "home-hero-v1-1100.avif"):
+            shutil.copyfile(ROOT / "v2" / name, self.root / name)
+        helper = self.root / "asset-version-v1.php"
+        source = helper.read_text().replace("    $hash = @hash_file", """
+    if (str_starts_with(basename($path), 'home-hero-')) {
+        file_put_contents(__DIR__ . '/reads', basename($path) . PHP_EOL, FILE_APPEND);
+    }
+    $hash = @hash_file""")
+        helper.write_text(source)
+        def render():
+            (self.root / "reads").write_text("")
+            html, status = self.render(self.root / "home-entry-v1.php", "/index.php", "", "/")
+            self.assertEqual(status["status"], 200)
+            reads = (self.root / "reads").read_text().splitlines()
+            self.assertEqual(reads.count(jpeg), 1)
+            self.assertEqual(len(reads), len(set(reads)))
+            return html
+        self.assertIn(avif + "?v=5b49e53cf8fe463f", render())
+        for name in (avif, jpeg):
+            target = self.root / name
+            original = target.read_bytes()
+            target.write_bytes(b"!" + original[1:])
+            html = render()
+            self.assertNotIn(avif, html)
+            self.assertIn(jpeg + "?v=" + hashlib.sha256((self.root / jpeg).read_bytes()).hexdigest()[:16], html)
+            target.write_bytes(original)
+
+    def test_meal_catalog_preload_requires_clean_live_form_and_all_local_readers(self):
+        self.install_compact_home()
         original = Page(self.render()[0])
         pins = [a["href"].split("?v=")[1] for t, a in original.nodes if t == "link" and a.get("rel") == "stylesheet"]
         self.assertEqual(len(pins), 3)

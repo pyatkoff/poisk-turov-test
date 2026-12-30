@@ -28,15 +28,20 @@ try {
 function home_e($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 // Only use a derivative of the installed artwork. A mixed installation
 // or a replacement of either original must keep the original JPEG.
+// Reuse the versioned JPEG URLs in the fallback markup. Keep these
+// local to this render so a later request always sees new artwork.
+$homeJpegs = [];
 $homeSources = [];
 if (isset($homeSearch['shellStyles'])) {
     foreach ([
         ['home-hero-v1-680.jpg', '842743a8423a6ccb', 'home-hero-v1-680.avif', '5b49e53cf8fe463f', '(max-resolution: 1dppx)'],
         ['home-hero-v1.jpg', '1968129469a1f348', 'home-hero-v1-1100.avif', '8c12cbc0a017feab', '(resolution > 1dppx)'],
     ] as [$jpeg, $jpegPin, $avif, $avifPin, $density]) {
-        if (v2_asset_content_version(__DIR__ . '/' . $jpeg) === $jpegPin
-            && v2_asset_content_version(__DIR__ . '/' . $avif) === $avifPin) {
-            $homeSources['(min-width: 761px) and ' . $density] = home_e(v2_asset($avif));
+        $homeJpegs[$jpeg] = v2_asset($jpeg);
+        if ($homeJpegs[$jpeg] !== v2_public_path($jpeg) . '?v=' . $jpegPin) continue;
+        $coverUrl = v2_asset($avif);
+        if ($coverUrl === v2_public_path($avif) . '?v=' . $avifPin) {
+            $homeSources['(min-width: 761px) and ' . $density] = home_e($coverUrl);
         }
     }
 }
@@ -114,9 +119,9 @@ if (!$homeRevalidate && isset($homeSearch['shellStyles']) && !headers_sent()
             <source type="image/avif" media="<?=home_e($media)?>" srcset="<?=$cover?>">
           <?php endforeach; ?>
           <?php if (is_file(__DIR__ . '/home-hero-v1-680.jpg')): ?>
-            <source media="(min-width: 761px) and (max-resolution: 1dppx)" srcset="<?=home_e(v2_asset('home-hero-v1-680.jpg'))?>">
+            <source media="(min-width: 761px) and (max-resolution: 1dppx)" srcset="<?=home_e($homeJpegs['home-hero-v1-680.jpg'] ?? v2_asset('home-hero-v1-680.jpg'))?>">
           <?php endif; ?>
-          <img src="<?=home_e(v2_asset('home-hero-v1.jpg'))?>" alt="Песчаный берег и море в мягком вечернем свете" width="1100" height="731" fetchpriority="high">
+          <img src="<?=home_e($homeJpegs['home-hero-v1.jpg'] ?? v2_asset('home-hero-v1.jpg'))?>" alt="Песчаный берег и море в мягком вечернем свете" width="1100" height="731" fetchpriority="high">
         </picture>
         <span>Пора сменить вид из окна</span>
       </div>
