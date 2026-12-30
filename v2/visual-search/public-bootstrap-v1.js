@@ -23,6 +23,9 @@
     if(!event.isTrusted||!event.target.closest?.('button.search-field:enabled,button.quick-field:enabled'))return;
     form.removeEventListener('click',warm,true);
     if(network?.saveData||['slow-2g','2g','3g'].includes(network?.effectiveType))return;
+    const app=script.dataset.search3ResultApp;
+    if(/^\/visual-search\/public-app-v1\.js\?v=[a-f0-9]{12}$/.test(app)
+       &&root.matchMedia?.('(min-width: 1024px) and (hover: hover) and (pointer: fine)')?.matches)pending.add(app);
     for(const href of pending)prefetch(href);
    },true);
   }else if(button&&handoffAssets&&!hints){

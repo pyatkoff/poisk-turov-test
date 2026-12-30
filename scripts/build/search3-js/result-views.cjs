@@ -364,16 +364,64 @@ function formHandoff(source){
  assert.deepEqual(edits.map(e=>e.id),labels,'review changed form labels');
  let output=input;
  for(const {id,start,end,value}of edits.reverse()){
-  output=output.slice(0,start)+"writeFormLabel('"+id+"',("+value+"))"+output.slice(end);
+  output=output.slice(0,start)+"label('"+id+"',("+value+"))"+output.slice(end);
  }
- assert(!source.includes('writeFormLabel'),'form label name collision');
- function writeFormLabel(id,value){
+ assert(!/\b(?:function|let|const|var) label\b/.test(input)&&!source.includes('function label('),'form label name collision');
+ function label(id,value){
   const node=document.getElementById(id);
   if(node.firstElementChild||node.textContent!==value)node.textContent=value;
  }
- const code=source.slice(0,start)+writeFormLabel.toString()+'\n'+output+source.slice(end);
+ const code=source.slice(0,start)+label.toString()+'\n'+output+source.slice(end);
  const ready=`emptyInitialForm&&!savedTourReturn&&!catalogLoadGeneration&&publicBootstrap?.selected&&$('#search-form[data-search3-early][aria-busy="false"]')`;
  return code.replace(boot,()=>boot.replace('updateSearchUI();','if(!('+ready+'))updateSearchUI();'));
+}
+// Limit this projection to home-form and entry-app. The full public
+// controller, stale-build fallback and both deferred views stay intact.
+function initialFormWork(code,home=false){
+ const assert=require('node:assert/strict');
+ function change(before,after){
+  assert.equal(code.split(before).length,2,'review startup owner '+before);
+  code=code.replace(before,()=>after);
+ }
+ // The mobile sheet hides all five field icons. Render them once when
+ // widening the viewport. Keep the dialog controls immediately available.
+ change("const hydrate = () => $$('[data-icon]')","const hydrate = selector => $$(selector)");
+ change("hydrate();if(!window.AnyTourPublicBootstrapV1?.selected)",`
+ hydrate(homeFormOnly?'#modal [data-icon]':'#modal [data-icon],#compact-search [data-icon]');
+ const phoneIcons=matchMedia('(max-width:760px)');
+ const paint=()=>hydrate('#search-form [data-icon]');
+ if(phoneIcons.matches&&phoneIcons.addEventListener)phoneIcons.addEventListener('change',paint,{once:true});
+ else paint();
+ if(!window.AnyTourPublicBootstrapV1?.selected)`);
+ // Both halves of each option are the same escaped city. Do not elide
+ // its explicit value: repeated whitespace must survive form submission.
+ change('c.departures.map(x=>`<option value="${esc(data.text(x))}">${esc(data.text(x))}</option>`)',
+  'c.departures.map(x=>{const name=esc(data.text(x));return `<option value="${name}">${name}</option>`})');
+ if(home){
+  // Budget recovery belongs to results only. The landing picker returns
+  // before generating this button and always navigates for inventory.
+  assert(code.includes('if(homeFormOnly||!state.hasSearched||changed){preview.textContent='));
+  change(` case 'budget-adjust-max':
+ case 'apply-budget':{
+  const showMatches=action==='budget-adjust-max';
+  if(showMatches){
+    if((modalType!=='budget'&&inlineSearchPicker?.type!=='budget')||b.hidden)break;
+   $('#budget-max').value=b.dataset.value;
+  }`, " case 'apply-budget':{");
+  change("   if(inlineSearchPicker?.type==='budget')closeInlineSearchPicker({focus:!showMatches});\n  if(showMatches){searchEditSession=null;draftDestination=null;collapseSearch();}",
+   "   if(inlineSearchPicker?.type==='budget')closeInlineSearchPicker({focus:true});");
+ }else{
+  // On direct entry the result controls become visible only after the
+  // renderer has mounted. This is the common path for warm, cold and retry.
+  change('function mount([renderer,...activate]){',"function mount([renderer,...activate]){hydrate('[data-icon]');");
+  // Scroll and resize already schedule a measurement. Let the first
+  // observer delivery decide if an initially hidden bar needs one too.
+  change('if(!measure&&emptyInitialForm&&!state.hasSearched&&bar.hidden&&!location.search&&!location.hash&&!history.state){\n  scheduleCompactSearch();return;\n }',
+   'if(!measure&&emptyInitialForm&&!state.hasSearched&&bar.hidden&&!location.search&&!location.hash&&!history.state)return;');
+  change("new IntersectionObserver(scheduleCompactSearch,{threshold:0}).observe($('#search'));",
+   "new IntersectionObserver(rows=>{if(!$('#compact-search').hidden||rows.at(-1).boundingClientRect.bottom<=88)scheduleCompactSearch();}).observe($('#search'));");
+ }
+ return code;
 }
 async function splitResults({start,app,resultOwner=app,compact,partition,replaceOnce,hash,panel,flight}){
  start=viewportProjection(start);
@@ -405,6 +453,6 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  // If no cards have ever been painted, cancel must paint that snapshot.
  initial=replaceOnce(initial,'updateSearchUI();collapseSearch();renderFilters();updateURL();',
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
- return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
+ return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initialFormWork(initial),true),view,version,moved:[...moved]};
 }
-module.exports={formHandoff,viewportProjection,splitResults,deferHotelActions,fixedModalState};
+module.exports={initialFormWork,formHandoff,viewportProjection,splitResults,deferHotelActions,fixedModalState};

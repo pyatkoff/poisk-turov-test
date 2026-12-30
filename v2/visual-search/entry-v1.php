@@ -134,6 +134,21 @@ function v2_visual_search_ui_font(bool $home, bool $reuseForm = false): string
         . $form . $target . '{--at-font:InterHome,Inter,sans-serif;font-family:var(--at-font)}';
 }
 
+// Reuse only the verified subsets referenced by the first visible form.
+// Discover them before layout without warming additional fonts on desktop.
+function v2_visual_search_mobile_fonts(string $font): array
+{
+    $fonts = [];
+    foreach (['inter-home-ru-v1', 'inter-form-v1'] as $name) {
+        $url = '/visual-search/assets/' . $name . '.woff2';
+        if (str_contains($font, 'url(' . $url . ')')) {
+            $fonts[] = '<link rel="preload" as="font" href="' . $url
+                . '" crossorigin="anonymous" type="font/woff2" media="(max-width: 760px)">';
+        }
+    }
+    return $fonts;
+}
+
 function v2_visual_search_default_countries_hint(): string
 {
     return '<link rel="preload" as="fetch" href="/_preview/search3-local-candidate/data/'
@@ -162,7 +177,7 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
             $css = str_replace('url(./assets/', 'url(/visual-search/assets/', $css);
             if (preg_match('~url\((?!/visual-search/assets/|"data:image/svg\+xml,%3Csvg)~i', $css)) return null;
         }
-        // A clean home embeds the DS2 shell. Keep every variable, base rule
+        // A clean home embeds the DS2 shell. Keep every base rule
         // and responsive header override. The shared component classes belong
         // to other pages. Only trim the inspected template and sheet pairing.
         if ($file === 'design-system-v2.css'
@@ -189,6 +204,7 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
                     '~\.(?:at-container|at-title-xl|at-copy|at-home-|mobile-search-sticky)[^{}]*\{[^{}]*\}~',
                     '~/\* Mobile iOS [^*]+\*/|@media\(max-width:430px\)\{\}~',
                 ], '', $css) ?? $css;
+                $theme = $css;
             }
         }
         // The derivative signatures have already been checked on disk. No
@@ -203,6 +219,12 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
             $compact = str_replace(["\n  ", "\n", 'face {', ';}', ': ', 'url(./visual-search/'],
                 ['', '', 'face{', '}', ':', 'url(/visual-search/'], $faces[0]);
             if (str_contains($tags[0], $compact)) $css = substr($css, strlen($faces[0]));
+        }
+        if (isset($theme) && $file === 'home-v1.css'
+            && $digest === '76ad044d1ec5aa0e3121314986bbab504c1de642220a77ec2b2f6484a3e8bbb5') {
+            // In this sheet comments and line breaks only separate rules.
+            $css = preg_replace('~/\*[^*]+\*/|\n *~', '', $css) ?? $css;
+            $compactTheme = true;
         }
         // The deployed DS2 footer shares a sheet with two older footers.
         // Remove their blocks only for the inspected stylesheet/template
@@ -219,6 +241,23 @@ function v2_visual_search_home_styles(array $tags, array $versions = []): ?array
         $style = '<style data-search3-sheet="' . $url . '">' . $css . '</style>';
         if ($index < 3) $tags[$index] = $style;
         else $shell .= $style;
+    }
+    // Only the pinned home templates and theme use these simple :root
+    // declarations. Keep every name seen outside an exact declaration,
+    // even inside comments or nested fallbacks. Bail on CSS escapes.
+    if (isset($compactTheme)) {
+        $styles = $tags[0] . $tags[1] . $tags[2] . $shell;
+        if (!str_contains($styles, '\\')
+            && preg_match_all('~--at-[\w-]++(?!:)~', $styles, $used)) {
+            $keep = array_flip($used[0]);
+            $compact = preg_replace_callback('~:root\{([^{}]+)\}~', static function ($match) use ($keep) {
+                $values = array_filter(explode(';', $match[1]),
+                    static fn($value) => isset($keep[explode(':', $value, 2)[0]]));
+                return $values ? ':root{' . implode(';', $values) . '}' : '';
+            }, $theme) ?? $theme;
+            $compact = preg_replace('~@media\(max-width:\d+px\)\{\}~', '', $compact) ?? $compact;
+            $shell = str_replace($theme, $compact, $shell);
+        }
     }
     // Start the catalogue immediately. On phones the cover is hidden, so
     // let the form use that bandwidth. Desktop keeps its original discovery
@@ -290,14 +329,7 @@ function v2_visual_search_home_parts(array $config, array $siteParams = [], bool
     if ($shell !== null) {
         // Only hint the faces actually selected by this installation. Keep
         // the desktop cover and the existing script/catalogue hints first.
-        $fonts = [];
-        foreach (['inter-home-ru-v1', 'inter-form-v1'] as $name) {
-            $url = '/visual-search/assets/' . $name . '.woff2';
-            if (str_contains($font, 'url(' . $url . ')')) {
-                $fonts[] = '<link rel="preload" as="font" href="' . $url
-                    . '" crossorigin="anonymous" type="font/woff2" media="(max-width: 760px)">';
-            }
-        }
+        $fonts = v2_visual_search_mobile_fonts($font);
         foreach ($assets[0] as $i => $tag) {
             if (str_starts_with($tag, '<style ')) {
                 array_splice($assets[0], $i, 0, $fonts);
@@ -444,6 +476,15 @@ function v2_visual_search_first_paint(string $html, array &$versions = []): stri
         $links = str_replace(' defer></script>', '></script>', $scripts[1]) . $scripts[3] . $links;
     }
     return str_replace('</body>', $links . '</body>', $html);
+}
+
+// Only advertise the same split controller that the receiving page can run.
+function v2_visual_search_live_app(array &$versions): bool
+{
+    return v2_visual_variant('app.js', 'public-app-v1.js',
+        ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
+         '../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js',
+         './tour-view-v3.js'], 'liveapp', $versions);
 }
 
 // A mixed deployment or rollback must keep working with the complete graph.
@@ -736,9 +777,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 ['./public-config-v1.js'], 'selecteddata', $versions);
             if ($index !== false && ($selected || v2_visual_variant($dataScript, 'public-data-v1.js',
                 ['./public-config-v1.js'], 'publicdata', $versions))) {
-                $split = $paired && v2_visual_variant('app.js', 'public-app-v1.js',
-                    ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
-                     ...$deferredContact, './tour-view-v3.js'], 'liveapp', $versions);
+                $split = $paired && v2_visual_search_live_app($versions);
                 if (!$selected || $split) {
                     $dataScript = './public-data-v1.js';
                     $graph[$index] = $dataScript;
@@ -801,6 +840,9 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $style = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
                 $data = v2_visual_search_public_asset_url('./public-data-v1.js', $config, $versions);
                 $attributes .= ' data-search3-result-hints="' . $style . ' ' . $data . '"';
+                if (v2_visual_search_live_app($versions)) {
+                    $attributes .= ' data-search3-result-app="' . v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions) . '"';
+                }
             }
             if ($src === './public-bootstrap-v1.js' && $handoffAssets) {
                 $attributes .= ' data-search3-handoff-prefetch="' . htmlspecialchars(implode(' ', $handoffAssets), ENT_QUOTES, 'UTF-8') . '"';
@@ -955,6 +997,10 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         }
         $font = v2_visual_search_ui_font(false, $emptyEntry || $fromHome);
         if ($font !== '') {
+            if ($emptyEntry && isset($inline)) {
+                $marker = '<style data-search3-initial>';
+                $html = v2_visual_search_replace($html, $marker, implode('', v2_visual_search_mobile_fonts($font)) . $marker);
+            }
             $before = str_contains($html, '<style data-search3-base ') ? '<style data-search3-base ' : '</head>';
             $html = v2_visual_search_replace($html, $before, '<style data-search3-font>' . $font . '</style>' . $before);
         }
