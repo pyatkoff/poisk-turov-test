@@ -42,7 +42,7 @@ async function fuelMonitoringObservationRegressions(){
  console.log('PASS fuel monitoring observation: 10 actual-runtime response cases, bounded optional header only, one original request/body unchanged, no live HTTP');
 }
 function modalViewportRegressions(){
- const app=source('visual-search/app.js'),start=app.indexOf('function syncDestinationViewport(){'),end=app.indexOf('function lookupDestination(){',start);
+ const app=source('visual-search/app.js'),start=app.indexOf('function syncDestinationViewport(){'),end=app.indexOf('function lookupDestination(',start);
  assert(start>0&&end>start,'use the connected modal viewport owner and its real listeners');
  const owner=app.slice(start,end),widths=[360,390,430,768,1280];let cases=0;
  for(const width of widths)for(const lead of [false,true]){

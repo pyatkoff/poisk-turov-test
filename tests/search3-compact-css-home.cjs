@@ -7,6 +7,13 @@ const crypto = require('node:crypto');
 const { compactHomeCSS, compactFormDeclarations, printCSS, parsed } = require('../scripts/build/search3-js/compact-css.cjs');
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 const tag = text => '/* Search3 home ' + hash(text) + ' */\n';
+const mediaA = '@media(max-width:760px){.a{color:red}}';
+const mediaB = '@media(max-width:760px){.b{color:blue}}';
+assert.equal(compactHomeCSS(tag('m') + mediaA + mediaB), tag('m') + '@media(max-width:760px){.a{color:red}.b{color:blue}}');
+for (const pair of [mediaA + '.x{color:black}' + mediaB, mediaA + mediaB.replace('760', '780')]) {
+  assert.equal(compactHomeCSS(tag('m') + pair), tag('m') + pair);
+}
+
 // Only drop the initial copy when the full set is present in the form,
 // in the same order. Standalone sheets and mixed installations are intact.
 const face = name => '@font-face{font-family:Inter;src:url(' + name + '.woff2)}';
