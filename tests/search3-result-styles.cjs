@@ -40,6 +40,10 @@ const expected=rebase(styles)+'\n'+rebase(controls);
 const faces=css=>css.match(/@font-face\{[^{}]+\}/g);
 assert.equal(faces(initial).length,3);
 assert.deepEqual(faces(base),faces(initial),'the initial form supplies every face in order');
+const busy='body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}';
+assert.equal(form.split(busy).length,2,'only the initial disabled form may skip the full fallback');
+assert(form.includes('@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer){content-visibility:auto;'));
+assert(!mobile.includes(busy)&&!expected.includes(busy));
 assert.deepEqual(faces(expected),faces(initial),'both result activation paths preserve the same font set');
 const wait=printCSS(src('scripts/build/search3-js/waiting.css'));
 // Loading-state selectors must disappear with the compact sheet.
@@ -73,22 +77,25 @@ const plain=plainModule({code,base:compact,full:expected});
 assert(Buffer.byteLength(code)<Buffer.byteLength(plain));
 for(const level of [6,9])assert(zip(code,level)<zip(plain,level),'dictionary must reduce gzip '+level);
 // The current cascade benefits from grouping classes and declarations.
-// Whole quoted entries distinguish dictionary words from raw CSS runs.
-assert.match(code,/"\.[a-z-]+"/);
-assert.match(code,/"font-size:\d+px"/);
+// Check the actual delimited dictionary, not a match in the literal gaps.
+const dictionary=text=>JSON.parse(text.match(/,("[^"]+")\.split\(" "\)\)/)[1]).split(' ');
+const words=dictionary(code);
+assert(words.length>512&&words.length<=768);
+assert(words.some(w=>/^\.[a-z-]+$/.test(w)));
+assert(words.some(w=>/^font-size:\d+px$/.test(w)));
 // With almost entirely distinct values, the previous word representation
 // saves more. Grouping must not displace it or alter the recovered sheet.
 const unique=Array.from({length:300},(_,i)=>
  '.item'+i+'{long-property-name:'+i+'px;some-other-property-name:'+((i*1613)%15331)+'px}').join('');
 const fallback=compileStyles('entry','','',unique,'');
-assert(fallback.code.includes('"long-property-name"'));
+assert(dictionary(fallback.code).includes('long-property-name'));
 assert.equal(evaluate(fallback.code).expand(fallback.base),fallback.full);
-const corruptCode=code.replace(/[\u0100-\u02ff]/,c=>String.fromCharCode(c.charCodeAt(0)^1));
+const corruptCode=code.replace(/[\u0300-\u03ff]/,c=>String.fromCharCode(c.charCodeAt(0)^1));
 assert.notEqual(code,corruptCode);
 const corrupt=evaluate(corruptCode);
 assert.notEqual(sha(corrupt.expand(base)),corrupt.sha,'a modified dictionary reference must fail the full SHA');
 for(const css of ['.tiny{}','.long-identifier{background-color:transparent}'.repeat(300),
- 'a{content:"\u0100\u02ff"}'+styles]){
+ 'a{content:"\u0100\u02ff"}'+styles,'a{content:"\u0300\u03ff"}'+styles]){
  const variant=compileStyles('entry','','',css,'');
  assert.equal(variant.code,plainModule(variant),'avoid tiny, highly compressible or conflicting dictionaries');
  assert.equal(evaluate(variant.code).expand(variant.base),variant.full);
