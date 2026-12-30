@@ -80,6 +80,13 @@ assert.equal(parts[1],lead.length);
 assert.notEqual(parts[1],Buffer.byteLength(lead));
 assert.notEqual(parts[1],Array.from(lead).length);
 assert.equal(restore(lead+shared,parts),'!'+shared+'?');
+// Reordered and repeated rules must allow negative distances, in UTF-16.
+const left='a'.repeat(110),right='b'.repeat(105);
+const original=left+lead+right, target=right+'!'+left+'?'+left;
+const backwards=ranges(original,target);
+assert.deepEqual(backwards,['',left.length+lead.length,right.length,'!',-original.length,left.length,'?',-left.length,left.length,'']);
+assert.equal(restore(original,backwards),target);
+assert.equal(restore(original,ranges(original,'tiny')),'tiny');
 const unicode=compileStyles('entry',lead+shared,'','.b{}'+shared,'.после{color:red}');
 assert.equal(evaluate(unicode.code).expand(unicode.base),unicode.full);
 
