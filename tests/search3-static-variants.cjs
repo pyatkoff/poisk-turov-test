@@ -1,10 +1,20 @@
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),zlib=require('node:zlib');
-const assert=require('node:assert/strict'),{prepare}=require('../scripts/build/search3_static_variants.cjs');
+const assert=require('node:assert/strict'),{prepare,smallestGzip}=require('../scripts/build/search3_static_variants.cjs');
+// Test both the small-file shortcut and real application-sized text.
+const application=fs.readFileSync(path.join(__dirname,'../v2/prototype-search/data.js'));
+for(const source of [Buffer.from('Главная'),application]){
+ const previous=zlib.gzipSync(source,{level:9});
+ const result=smallestGzip(source);
+ assert(zlib.gunzipSync(result).equals(source));
+ assert(result.length<=previous.length);
+ if(source.length<8192)assert(previous.equals(result));
+ else assert.equal(result.length,Math.min(...[6,7,8,9].map(memLevel=>zlib.gzipSync(source,{level:9,memLevel}).length)));
+}
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'search3-sidecars-'));
 try{
  const root=path.join(dir,'package'),overlay=path.join(root,'overlay');
- const raw=Buffer.from('const value="Цена тура";\n'.repeat(100));
+ const raw=application;
  const sha256=require('node:crypto').createHash('sha256').update(raw).digest('hex');
  const file=path.join(overlay,'visual-search/app.js');
  fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,raw);
@@ -20,7 +30,10 @@ try{
  for(const f of info.files){
   const base=path.join(out,f.path);
   assert(zlib.brotliDecompressSync(fs.readFileSync(base+'.br')).equals(raw));
-  assert(zlib.gunzipSync(fs.readFileSync(base+'.gz')).equals(raw));
+  const gzip=fs.readFileSync(base+'.gz');
+  assert(gzip.equals(smallestGzip(raw)));
+  assert.equal(f.versions.gz.bytes,gzip.length);
+  assert(zlib.gunzipSync(gzip).equals(raw));
  }
  assert(!fs.existsSync(path.join(out,'analytics-v4.js.br'))&&!fs.existsSync(path.join(out,'index.php.gz')));
  assert.throws(()=>prepare(root,out),/EEXIST/);
