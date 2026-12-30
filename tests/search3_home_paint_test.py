@@ -271,9 +271,12 @@ class HomePaintTest(unittest.TestCase):
             "app.js", "public-config-v1.js", "live-bridge.js", "filter-panel-v1.js")]
         data = variant("public-data-v1.js", "publicdata", prototype / "data.js", config)
         contact = variant("public-contact-v1.js", "messenger", prototype / "lead.js", app, config, bridge)
-        tour, results = visual / "tour-view-v2.js", visual / "result-view-v2.js"
+        tour, results = visual / "tour-view-v3.js", visual / "result-view-v3.js"
         tour.write_text("/* selected tour */")
         results.write_text("/* results */")
+        # A retained file with the same digest must not mask a stale V3
+        # module. The compiled controller requests the V3 path explicitly.
+        (visual / "result-view-v2.js").write_bytes(results.read_bytes())
         full = variant("public-app-v1.js", "liveapp", app, config, bridge, data, contact,
                        prototype / "messenger-context-v1.js", prototype / "messenger-flow-v1.js", tour)
         flight = visual / "flight-picker-v18.js"
@@ -290,7 +293,7 @@ class HomePaintTest(unittest.TestCase):
             self.assertEqual(scripts.count(url(panel)), 1)
             self.assertEqual(scripts.count(url(flight)), 1)
             self.assertNotIn("entry-app-v1.js", markup)
-            self.assertNotIn("result-view-v2.js", markup)
+            self.assertNotIn("result-view-v3.js", markup)
             self.assertNotIn("data-result-sheet", markup)
             self.assertEqual(links(markup, rel="stylesheet"), styles)
             hints = links(markup, rel="preload", **{"as": "script"})
@@ -311,7 +314,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
         self.assertNotIn("flight-picker-v18.js", ready)
-        self.assertNotIn("result-view-v2.js", ready)
+        self.assertNotIn("result-view-v3.js", ready)
         self.check_form_hints(ready, url(entry))
         compact = [url(form), url(controls), styles[2]]
         self.assertEqual(links(ready, rel="preload", **{"as": "style"}), compact)

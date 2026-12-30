@@ -625,8 +625,10 @@ class PublicEntryTest(unittest.TestCase):
             return target
 
         app, config, bridge, view = [self.visual / name for name in
-                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v2.js")]
+                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v3.js")]
         view.write_text("window.AnyTourSelectedViewV1={};")
+        # Earlier tabs keep the V2 URL. It must not satisfy a V3 proof.
+        (self.visual / "tour-view-v2.js").write_bytes(view.read_bytes())
         adapter = stamp("public-data-v1.js", "publicdata", [self.root / "prototype-search/data.js", config])
         contact = stamp("public-contact-v1.js", "messenger", [self.root / "prototype-search/lead.js", app, config, bridge])
         messenger = [self.root / ("prototype-search/messenger-" + key + "-v1.js") for key in ("context", "flow")]
@@ -639,7 +641,7 @@ class PublicEntryTest(unittest.TestCase):
             self.assertEqual(status["status"], 200)
             self.assertEqual(html.count("/visual-search/public-app-v1.js?"), 1 if query else 2)
             self.assertNotIn("/visual-search/app.js?", html)
-            self.assertNotIn("tour-view-v2.js", html)
+            self.assertNotIn("tour-view-v3.js", html)
             self.assertNotIn("/prototype-search/messenger-", html)
         for owner in owners:
             original = owner.read_bytes()

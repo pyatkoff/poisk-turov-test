@@ -757,7 +757,30 @@ function rankDestinationHotels(hotels,words){
  return ranked.map(item=>item.hotel);
 }
 function destinationHotelEntries(matches,start=0,limit=destinationHotelLimit){
- const ids=destinationIds(destinationChoice),entries=matches.slice(start,limit).map(h=>({id:'destination-hotel-'+h.id,markup:`<button id="destination-hotel-${h.id}" class="destination-row destination-hotel" data-action="destination-hotel" data-id="${h.id}" aria-pressed="${ids.includes(h.id)}"><span class="destination-hotel-photo" aria-hidden="true">${icon('image')}<span>Нет фото</span>${h.photos?.length?`<img class="destination-hotel-image"${previewAttribute(photoUrl(h))} src="${esc(photoUrl(h))}" alt="" loading="lazy" decoding="async" width="64" height="64">`:''}</span><span class="destination-hotel-copy"><strong>${esc(h.name)}</strong><small>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</small>${hotelStarsHTML(h)}</span><span class="choice-check">${ids.includes(h.id)?icon('check'):''}</span></button>`}));
+ const ids=destinationIds(destinationChoice),entries=matches.slice(start,limit).map(h=>{
+  const url=h.photos?.length?photoUrl(h):'',set=url?previewAttribute(url):'';
+  const defer=!set&&/\.jpe?g(?:[?#]|$)/i.test(url)&&typeof IntersectionObserver==='function';
+  return {id:'destination-hotel-'+h.id,markup:`<button id="destination-hotel-${h.id}" class="destination-row destination-hotel" data-action="destination-hotel" data-id="${h.id}" aria-pressed="${ids.includes(h.id)}"><span class="destination-hotel-photo" aria-hidden="true">${icon('image')}<span>${defer?'':'Нет фото'}</span>${h.photos?.length?`<img class="destination-hotel-image"${set} ${defer?'fetchpriority="low" data-original':'src'}="${esc(url)}" alt="" loading="lazy" decoding="async" width="64" height="64">`:''}</span><span class="destination-hotel-copy"><strong>${esc(h.name)}</strong><small>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</small>${hotelStarsHTML(h)}</span><span class="choice-check">${ids.includes(h.id)?icon('check'):''}</span></button>`};
+ });
+ // An unindexed 64px suggestion can otherwise start a full hotel JPEG.
+ // Only load visible rows that survive typing, scrolling and closing the picker.
+ if(entries.some(e=>e.markup.includes(' data-original=')))queueMicrotask(()=>{
+  const observer=new IntersectionObserver(rows=>{
+   let delay=750;
+   for(const {target:img,isIntersecting} of rows){
+    clearTimeout(img.photoTimer);
+    if(!isIntersecting)continue;
+    img.photoTimer=setTimeout(()=>{
+     observer.unobserve(img);
+     if(img.isConnected&&img.closest('dialog[open]'))img.src=img.dataset.original;
+    },delay);
+    delay+=250;
+   }
+  });
+  for(const img of document.querySelectorAll('#destination-hotel-results img[data-original]')){
+   if(!img.hasAttribute('src')&&!img.observed){img.observed=true;observer.observe(img);}
+  }
+ });
  if(matches.length>limit)entries.push({id:'destination-more-hotels',markup:'<button id="destination-more-hotels" class="secondary destination-list-toggle" data-action="destination-more-hotels">Показать ещё отели</button>'});return entries;
 }
 function renderMoreDestinationHotels(){
@@ -2169,7 +2192,7 @@ function renderResultCards(items,{selectionOnly=false,reuseFilteredCards=false}=
  const prioritizePhoto=items[0]?.hotel.photos?.length>1&&innerWidth>760;
  if(prioritizePhoto||cards.classList.contains('lead-photo-pending'))cards.classList.toggle('lead-photo-pending',prioritizePhoto);
  const entries=items.slice(0,renderedCardLimit).map((item,index)=>{
-  const priorityPhoto=index===0&&(prioritizePhoto||!!previewSet(item.hotel.photos?.[0],true));
+  const priorityPhoto=index===0&&!!item.hotel.photos?.length;
   return {id:`hotel-${item.hotel.id}`,markup:priorityPhoto?cardHTML(item,true):cardHTML(item)};
  });
  if(!items.length){

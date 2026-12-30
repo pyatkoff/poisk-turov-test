@@ -45,7 +45,7 @@ OLD_ROUTE_CORRECTION_BLOB = "e15a18cf3330ae0799c27c2a7c7c638163a62f6a"
 # Tie the decision to both file pairs; never install the release JPEG over MAIN.
 RESPONSIVE_HOME = {
     # target: (existing MAIN blob, candidate blob)
-    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "73660884af9fbadb17503cd7209b9c0b2aa4a6dc"),
+    "home-v1.php": ("060e273199b858d96d9913a014d4984569c6df79", "a85fc851ed44f177dc41295935580ec5bd21497f"),
     "home-hero-v1.jpg": ("5bf213f51829c89cb884db031477a016a0990006", "491f34e8759d5dd563707e7247f1efc55f04e992"),
 }
 # These shared runtime contracts are deliberately served from main, even when
@@ -381,10 +381,10 @@ def build(args) -> dict:
                     ("visual-search/public-data-v1.js", "prototype-search/data.js", compiled["liveData"]),
                     ("visual-search/public-app-v1.js", "visual-search/app.js", compiled["liveApp"]),
                     ("visual-search/entry-app-v1.js", "visual-search/app.js", compiled["entryApp"]),
-                    ("visual-search/result-view-v2.js", "visual-search/app.js", compiled["resultView"]),
+                    ("visual-search/result-view-v3.js", "visual-search/app.js", compiled["resultView"]),
                     ("visual-search/entry-styles-v1.css", "visual-search/styles.css", compiled["entryStyles"]),
                     ("visual-search/result-styles-v1.js", "visual-search/styles.css", compiled["resultStyles"]),
-                    ("visual-search/tour-view-v2.js", "visual-search/app.js", compiled["tourView"]),
+                    ("visual-search/tour-view-v3.js", "visual-search/app.js", compiled["tourView"]),
                     ("visual-search/home-data-v1.js", "prototype-search/data.js", compiled["home"]["data"]),
                     ("visual-search/search-form-v1.js", "visual-search/app.js", compiled["home"]["standalone"]),
                     ("visual-search/search-data-v1.js", "prototype-search/data.js", compiled["home"]["standalone"]["data"]),

@@ -40,10 +40,10 @@ assert(trace(projected,'drawer').some(([node,key,value])=>node==='panel'&&key===
 for(const type of ['tour','application'])assert(trace(projected,type).some(([node,key])=>node==='body'&&key==='append'));
 console.log('PASS form viewport, drawer and scrolling prices on mobile and desktop');
 if(process.argv[2]){
- for(const name of ['entry-app-v1','home-form-v1','search-form-v1','result-view-v2']){
+ for(const name of ['entry-app-v1','home-form-v1','search-form-v1','result-view-v3']){
   const code=fs.readFileSync(path.resolve(process.argv[2],'visual-search',name+'.js'),'utf8');
   for(const marker of ['--filter-viewport-height','application-scrolling-price'])
-   assert.equal(code.includes(marker),name==='result-view-v2',name+' '+marker);
+   assert.equal(code.includes(marker),name==='result-view-v3',name+' '+marker);
  }
  console.log('PASS viewport handlers emitted only in result view');
 }

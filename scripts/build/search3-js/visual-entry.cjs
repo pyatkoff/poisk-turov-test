@@ -479,7 +479,7 @@ async function build(root,{publicLive=false}={}){
   appSource,parents,retainedNames(appOwner.private_function_bindings),groupBlockConstants,units,
   fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'),
   fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter);
- liveData.onDemand={target:'visual-search/tour-view-v2.js',version:adapter.version,moved:adapter.moved};
+ liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
  function writeView(name,code){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);
@@ -488,9 +488,9 @@ async function build(root,{publicLive=false}={}){
  }
  const liveApp=writeView('public-app-v1.js',app);
  const entryApp=writeView('entry-app-v1.js',entry.app);
- const resultView=writeView('result-view-v2.js',entry.view);
+ const resultView=writeView('result-view-v3.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
- const tourView=writeView('tour-view-v2.js',view);
+ const tourView=writeView('tour-view-v3.js',view);
  liveApp.onDemand={target:tourView.target,version,moved,deferred};
  assert(liveApp.gzip<appOwner.gzip_after*.82,'split controller must save at least 18% initially');
  const completeGraphs={...graphs,complete_live:[...graphs.live,...graphs.ondemand],complete_offline:[...graphs.offline,...graphs.ondemand],

@@ -704,7 +704,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 ['./public-config-v1.js'], 'publicdata', $versions))) {
                 $split = $paired && v2_visual_variant('app.js', 'public-app-v1.js',
                     ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
-                     ...$deferredContact, './tour-view-v2.js'], 'liveapp', $versions);
+                     ...$deferredContact, './tour-view-v3.js'], 'liveapp', $versions);
                 if (!$selected || $split) {
                     $dataScript = './public-data-v1.js';
                     $graph[$index] = $dataScript;
@@ -865,7 +865,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v2.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v3.js'], 'entryapp', $versions);
         if ($progressive) {
             foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
                 $url = v2_visual_search_public_asset_url($owner, $config, $versions);

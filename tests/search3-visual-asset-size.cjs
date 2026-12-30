@@ -164,7 +164,15 @@ async function disabledSourceAPI(file){
  const panel=fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8');
  const flightOwner=fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8');
  assert.equal(entryApp.target,'visual-search/entry-app-v1.js');
- assert.equal(resultView.target,'visual-search/result-view-v2.js');
+ assert.equal(resultView.target,'visual-search/result-view-v3.js');
+ assert.equal(tourView.target,'visual-search/tour-view-v3.js');
+ // Existing tabs still request the previous generation by filename.
+ // Neither new controller may accidentally send them to a changed module.
+ for(const code of [liveCode,entry]){
+  assert(code.includes('tour-view-v3.js'));
+  assert.doesNotMatch(code,/(?:tour|result)-view-v[12]\.js/);
+ }
+ assert(entry.includes('result-view-v3.js'));
  assert.equal(entryApp.onDemand.target,resultView.target);
  assert(entry.startsWith('/* Search3 entryapp '+[liveApp.sha256,hash(panel),hash(flightOwner),resultView.sha256].join(' ')+' */\n'));
  assert(result.startsWith(panel+'\n;\n'+flightOwner+'\n;\n'));
