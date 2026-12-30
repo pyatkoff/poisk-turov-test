@@ -116,7 +116,7 @@ const start=controller.indexOf('function resultController('),end=controller.inde
 assert(start>=0&&end>start);
 const expression='('+controller.slice(start,end+2)+')("v","/view.js",1,fn=>fn(),install)';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-async function exercise(mode){
+async function exercise(mode,submitEarly=false){
  const order=[],loads=[],events={},calls=[];
  let inserted;
  const insertion=new Promise(resolve=>{inserted=resolve;});
@@ -134,7 +134,7 @@ async function exercise(mode){
   document,URL,location:{href:origin},TextEncoder,Uint8Array,crypto:mode==='unavailable'?{}:webcrypto,
   state:{hasSearched:true},navigator:{},searchResponse:{},modalType:'',searchEditSession:null,
   updateURL:noop,renderResultHeadings:noop,updateNav:noop,renderSummary:noop,refreshResultPickerPreviews:noop,
-  updateSearchUI:noop,mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
+  updateSearchUI:defer=>{assert.equal(defer,true);calls.push('scheduled');},mobileRunOptions:noop,install:()=>calls.push('install'),renderResults:()=>calls.push('paint'),
   $:s=>({'style[data-search3-base]':old,'#search-form .search-submit':button,'#results':{before:noop}})[s],
   setTimeout:noop,clearTimeout:noop,
   createPresentationLoader(get,source){
@@ -148,6 +148,10 @@ async function exercise(mode){
   }};
  const [before]=vm.runInNewContext(expression,env);
  events.pointerdown({isTrusted:true});
+ if(submitEarly){
+  assert.equal(before({}),true,'an immediate submit must wait for the pending styles');
+  assert.deepEqual(calls,[]);
+ }
  // The first insertion and any synchronous replacement happen in the
  // same task. Wait on the DOM event even when WebCrypto is busy.
  let timer;
@@ -171,6 +175,13 @@ async function exercise(mode){
   staged[0].onload();
  }
  await settle();
+ if(submitEarly){
+  assert.deepEqual(calls,['install','paint','scheduled'],'read layout after the form and results are written');
+  assert.deepEqual(order,[...staged,header]);
+  assert(staged.every(n=>n.media==='all'));
+  assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort());
+  return;
+ }
  assert.deepEqual(calls,[],'intent may prepare but must not mount the results');
  assert(staged.every(n=>n.media==='not all'));
  assert.equal(before({}),false,'prepared styles must let the original renderer paint synchronously');
@@ -183,7 +194,7 @@ async function exercise(mode){
  assert.deepEqual(loads.sort(),['/view.js',moduleURL].sort(),'one request per owner');
 }
 (async()=>{
- for(const mode of ['ready','damaged','corrupt','stale','error','blocked','unavailable'])await exercise(mode);
+ for(const mode of ['ready','damaged','corrupt','stale','error','blocked','unavailable']){await exercise(mode);await exercise(mode,true);}
  console.log('PASS result styles: exact restoration, SHA, UTF-16, unsafe URLs, delayed activation and fallback. gzip6',
   zip(styles,6)+zip(controls,6),'→',zip(code,6));
 })().catch(err=>{console.error(err.message.slice(0,300),err.stack.split('\n').slice(-5));process.exitCode=1;});
