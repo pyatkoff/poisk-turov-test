@@ -39,11 +39,11 @@ const compact=rebase(form)+'\n'+rebase(mobile);
 const expected=rebase(styles)+'\n'+rebase(controls);
 const faces=css=>css.match(/@font-face\{[^{}]+\}/g);
 assert.equal(faces(initial).length,3);
-const localFace='@font-face{font-family:S3;src:local(Arial),local("Liberation Sans"),local(Roboto);font-display:swap}';
-assert.deepEqual(faces(base),[...faces(initial),localFace],'keep every source face ahead of the local fallback');
-assert(form.includes('@media screen{'+localFace));
-assert(form.includes('--at-font:InterHome,Inter,S3,sans-serif'));
-assert(!mobile.includes(localFace)&&!expected.includes(localFace));
+assert.deepEqual(faces(base),faces(initial),'the initial form supplies every face in order');
+const busy='body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}';
+assert.equal(form.split(busy).length,2,'only the initial disabled form may skip the full fallback');
+assert(form.includes('@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer){content-visibility:auto;'));
+assert(!mobile.includes(busy)&&!expected.includes(busy));
 assert.deepEqual(faces(expected),faces(initial),'both result activation paths preserve the same font set');
 const wait=printCSS(src('scripts/build/search3-js/waiting.css'));
 // Loading-state selectors must disappear with the compact sheet.

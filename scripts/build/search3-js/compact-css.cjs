@@ -117,14 +117,19 @@ const legacyPickerSelectors = new Set([
 
 const buttonFormStamp = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
 
-const screenFallback = '@media screen{@font-face{font-family:S3;src:local(Arial),local("Liberation Sans"),local(Roboto);font-display:swap}'
-  + 'html body.at-home-page,html body.form-visible.results-pristine-active{--at-font:InterHome,Inter,S3,sans-serif}}';
+// The busy, server-rendered fields only use the InterHome subsets. Avoid
+// looking up the overlapping full family for each fallback size and weight.
+// Restore the regular stack as soon as editing is available, even on error.
+// Desktop can skip offscreen landing sections just as the mobile page does.
+const firstPaint = '@media screen{body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}}'
+  + '@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
+  + '{content-visibility:auto;contain-intrinsic-block-size:auto 240px}.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 440px}}';
 
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
   const buttonForm = code.startsWith(buttonFormStamp);
-  if (buttonForm && code.endsWith(screenFallback)) code = code.slice(0, -screenFallback.length);
+  if (buttonForm && code.endsWith(firstPaint)) code = code.slice(0, -firstPaint.length);
   const tree = css.parse(code, { ...strict, positions: true });
   function excludedFromHome(selector) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
@@ -190,11 +195,8 @@ function compactHomeCSS(code) {
     if (!rest.includes('verification-spin') && !output.slice(start.offset, end.offset).includes('/*')) output = rest;
   }
   const result = joinFormMedia(compactFormDeclarations(output));
-  // Limit the local fallback to screens showing the verified empty form.
-  // Keep both web families ahead of it, including Inter's extended ranges.
-  // The local face can serve multiple sizes without another network request.
   if (!buttonForm || !result.startsWith(buttonFormStamp + '@font-face{')) return result;
-  return result + screenFallback;
+  return result + firstPaint;
 }
 
 // Filtering the results can leave consecutive copies of the same media
