@@ -101,7 +101,7 @@ function characterize(source, scenario) {
   }
   if(scenario.meal)t.hasAttribute=k=>k==='data-meal-choice';
   if(scenario.setup)scenario.setup(ctx,t,node);
-  listeners[scenario.type]({target:t});
+  listeners[scenario.type]({target:t,inputType:scenario.inputType});
   const triggerBeforeDrain=ctx.actionTrigger===t;
   if(scenario.replaceTrigger)ctx.actionTrigger=node('new-trigger');
   microtasks.forEach(fn=>fn());
@@ -181,6 +181,12 @@ function records(source){return scenarios.map(s=>{const result=characterize(sour
  // Assert its target/order before projecting only that call and mock DOM node;
  // the historical digest still covers every prior state, callback and control.
  if(['click:top','click:edit-search'].includes(s.name)&&source.includes(headerMenuClose))projectHeaderMenuClose(result,s.name);
+ // Against release 873c732713 the only changed observation is the explicit
+ // delay argument. Keep the historical digest over the entire remaining trace.
+ if(s.name==='input:destination-query'&&source.includes('insertFromPaste')){
+  assert.deepEqual(result.trace,[['lookupDestination',100]],'an input without inputType waits 100 ms');
+  result.trace[0].pop();
+ }
  // Typing or clearing the query affects the available labels, not the selected meals.
  if(['input:meal-query','click:clear-meal-query'].includes(s.name)&&source.includes('function updateMealPicker(selectedCount=null,queryOnly=false)')){
   const picker=result.trace.find(call=>call[0]==='updateMealPicker');
@@ -272,6 +278,13 @@ assert.deepEqual(appliedGuestApply.trace,[['queueMicrotask'],['closeModal'],['up
 assert.deepEqual(appliedGuestApply.state.search,retainedGuestSearch,'existing results retain their exact applied search identity');
 assert.equal(appliedGuestApply.state.hasSearched,true);assert.equal(appliedGuestApply.draft.adults,3);assert.deepEqual(appliedGuestApply.draft.ages,[0,12],'the changed family remains only in the form draft');
 const result=name=>actual.find(r=>r.name===name).result;
+const destinationInput=scenarios.find(s=>s.name==='input:destination-query');
+const defaultDestinationInput=characterize(source,destinationInput);
+assert.deepEqual(defaultDestinationInput.trace,[['lookupDestination',100]],'an input without inputType waits 100 ms');
+for(const [inputType,delay] of [['insertText',100],['deleteContentBackward',100],['insertFromPaste',0]]){
+ assert.deepEqual(characterize(source,{...destinationInput,inputType}),
+  {...defaultDestinationInput,trace:[['lookupDestination',delay]]},inputType+' changes only the lookup delay');
+}
 assert.deepEqual(result('click:budget-adjust-max').trace,[['queueMicrotask']]);
 const pickedBudget=characterize(source,{type:'click',action:'budget-adjust-max',dataset:{value:'2000'},setup:c=>{c.modalType='budget';c.searchEditSession={};}});
 assert.deepEqual(pickedBudget.trace,[['queueMicrotask'],['collapseSearch'],['applyQuickFilters']],'the budget suggestion opens filtered results without sending a search');

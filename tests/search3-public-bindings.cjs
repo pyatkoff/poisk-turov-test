@@ -9,6 +9,8 @@ const nativeApi='/_preview/search3-anex-candidate/api-anex-search3-preview.php',
 function config(profile='live',bounded=false){const prefix=bounded?'/_preview/search3-site-candidate':'';return {schemaVersion:1,profile,scenario:'family',
  publicBase:prefix+'/poisk-turov/',resourceBase:prefix+'/visual-search/',api:'/api-v2.php',leadApi:disabledLead,
  anexApi:profile==='live'?nativeApi:null,metrikaCounter:0};}
+// Reuse only compiled source. Every fixture still executes it in a fresh realm.
+const scripts=new Map();
 function box(settings=config(),pathname=settings.publicBase,query=''){
  const calls=[],events=[],listeners=new Map(),location=new URL('https://public-binding.invalid'+pathname+(query?'?'+query:''));
  const document={currentScript:{dataset:{search3PublicConfig:JSON.stringify(settings)}},addEventListener(){},createElement(){throw Error('No external scripts permitted');}};
@@ -18,7 +20,10 @@ function box(settings=config(),pathname=settings.publicBase,query=''){
   dispatchEvent(event){events.push(event.type);for(const fn of listeners.get(event.type)||[])fn(event);},dataLayer:[],
   fetch:async(...args)=>{calls.push(args);throw Error('Unmocked transport');}};
  context.window=context;vm.createContext(context);
- const load=file=>vm.runInContext(read(file),context,{filename:file});
+ const load=file=>{
+  if(!scripts.has(file))scripts.set(file,new vm.Script(read(file),{filename:file}));
+  return scripts.get(file).runInContext(context);
+ };
  load('visual-search/public-config-v1.js');return {context,calls,events,load};
 }
 // The real document receives exact versions from the live renderer. A
@@ -111,7 +116,7 @@ function earlyStarRegressions(){
   click(3);assert.deepEqual(pressed(),[4,5],'early handler must detach before the app binds');
  }finally{dom.window.close();}
 }
-async function formStartRegressions(){
+async function formStartRegressions(beginCase){
  earlyStarRegressions();
  const turn=()=>new Promise(resolve=>setImmediate(resolve));
  const prepare=({context:w})=>w.AnyTourPublicBootstrapV1.prepare(w.AnyTourPrototypeData,
@@ -127,6 +132,7 @@ async function formStartRegressions(){
  const packedMeals=()=>({source:'anytour-search-meal-v1',provider:'tourvisor',scopeKey:'global',
   available:true,revision:'b'.repeat(64),plans:[{id:17,code:'breakfast',nameRu:'Завтраки',nativeIds:['37']}]});
  function page(home=false){
+  beginCase();
   const h=catalogBox('',{home,earlyStart:true,live:true,emptyEntry:true,mealPlans:true}),w=h.context,mock=w.fetch;
   const cities=[{id:33,name:'Калининград'},{id:71,russianName:'Москва'}];
   // Three different country IDs distinguish the combined response, the fallback and a changed city.
@@ -574,10 +580,15 @@ async function formStartRegressions(){
  console.log('PASS empty form races: star handoff, pending, settled, late, missing, guarded routes and superseded departure');
 }
 async function earlyCatalogRegressions(){
- let timer;
- try{await Promise.race([formStartRegressions(),new Promise((_,reject)=>{
-  timer=setTimeout(()=>reject(Error('Unfinished empty form race')),3000);
- })]);}finally{clearTimeout(timer);}
+ // Guard each independent fixture against a stuck promise. Compiling scripts and
+ // parsing jsdom pages for earlier cases must not consume the next one's budget.
+ // The actual 2500/5000 ms form deadlines are asserted with clock() above.
+ let timer,fixture=0;
+ const stalled=new Promise((_,reject)=>{
+  timer=setTimeout(()=>reject(Error('Unfinished empty form race in fixture '+fixture)),3000);
+ });
+ try{await Promise.race([formStartRegressions(()=>{fixture++;timer.refresh();}),stalled]);}
+ finally{clearTimeout(timer);}
  const prepare=(w,query=w.location.search)=>w.AnyTourPublicBootstrapV1.prepare(w.AnyTourPrototypeData,
   {query,origin:w.AnyTourPrototypeData.initialSearch.origin,startDay:'2026-11-21',endDay:'2027-05-20'});
  const countries=h=>h.calls.filter(c=>c.path?.endsWith('/search3-destination-read-v1.php')).map(c=>new URLSearchParams(c.query).get('departureId'));

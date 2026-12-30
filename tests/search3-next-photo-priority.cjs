@@ -155,9 +155,9 @@ async function sample(browser,server,paths,screen,net){
   await page.addInitScript(recordPage,paths);
   const measured=await flow(page,origin,paths,screen);
   const active=!screen.touch;
-  assert.equal(measured.attributes.hero,active?'high':null);
-  assert.equal(measured.attributes.loading,active?'eager':'lazy');
-  assert.deepEqual(measured.attributes.thumbs,active?['low','low']:[null,null]);
+  assert.equal(measured.attributes.hero,'high');
+  assert.equal(measured.attributes.loading,'eager');
+  assert.deepEqual(measured.attributes.thumbs,['low','low']);
   assert(measured.home.resources['app.js'].transferred>0);
   assert(measured.home.resources['styles.css'].transferred>0);
   if(active)await page.waitForFunction(()=>performance.getEntriesByType('resource').some(row=>new URL(row.name).pathname.endsWith('/photo-2.jpg')),{},{timeout:12000});
