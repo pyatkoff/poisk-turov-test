@@ -233,6 +233,36 @@ function deferHotelActions(code,replaceOnce){
  assert(!/\b(?:this|arguments|e|var)\b/.test(cases),'unexpected event scope in result actions');
  return replaceOnce(replaceOnce(code,cases,''),slot,slot+'\n'+cases);
 }
+// Keep the lazy module's binding order and version stable for open tabs.
+// Its accessor for inlineSearchPicker prevents dead-code elimination in
+// the entry bundle. Only fold reads after proving both writers are inert.
+function fixedModalState(source){
+ const assert=require('node:assert/strict');
+ const tree=require('acorn').parse(source,{ecmaVersion:2022});
+ const body=tree.body.at(-1).expression.callee.body.body;
+ const owners=['openInlineSearchPicker','closeInlineSearchPicker'];
+ const disabled=body.filter(node=>node.type==='FunctionDeclaration'&&owners.includes(node.id.name));
+ assert.deepEqual(disabled.map(fn=>fn.id.name).sort(),owners.sort(),'inline writers changed');
+ assert(source.includes("if($('#search-form[data-next-inline-pickers]'))throw Error('Search3 LIVE form mismatch');const nextSearchForm=null;"),'modal form guard');
+ for(const fn of disabled)assert(source.startsWith('{if(!nextSearchForm)return;',fn.body.start),'inline writer must be disabled');
+ const edits=[];
+ function visit(node,parent){
+  if(!node?.type)return;
+  if(node.type==='Identifier'&&node.name==='inlineSearchPicker'){
+   if(disabled.some(fn=>fn.body.start<node.start&&node.end<fn.body.end))return;
+   if(parent.type==='VariableDeclarator'&&parent.id===node&&parent.init?.type==='Literal'&&parent.init.value===null)return;
+   if(parent.type==='MemberExpression'&&parent.object===node&&!parent.computed){
+    if(parent.optional&&parent.property.name==='type')edits.push([node.start,parent.end]);
+    return;
+   }
+   assert(['UnaryExpression','IfStatement'].includes(parent.type),'unreviewed picker reference '+parent.type);
+  }
+  for(const value of Object.values(node))if(Array.isArray(value))value.forEach(n=>visit(n,node));else visit(value,node);
+ }
+ visit(tree);
+ for(const [a,b] of edits.reverse())source=source.slice(0,a)+'(void 0)'+source.slice(b);
+ return source;
+}
 async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}){
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
@@ -250,7 +280,7 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
  const url="visualResource('result-view-v2.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
- let initial=replaceOnce(core,marker,controller);
+ let initial=replaceOnce(fixedModalState(core),marker,controller);
  // The traveller may open the editor during loading. In that case the
  // regular renderer deliberately leaves the previous cards untouched.
  // If no cards have ever been painted, cancel must paint that snapshot.
@@ -258,4 +288,4 @@ async function splitResults({start,app,compact,partition,replaceOnce,hash,panel}
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(view)+' */\n'+await compact(initial),view,version,moved:[...moved]};
 }
-module.exports={splitResults,deferHotelActions};
+module.exports={splitResults,deferHotelActions,fixedModalState};
