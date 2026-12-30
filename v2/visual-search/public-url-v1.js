@@ -8,7 +8,7 @@
  const unsupported=['arrival','region','subregion','hotel','operator','hotel_type','stars','rating','food','price_from','price_till','onlyDirect','only_direct','onlyCharter','only_charter','hotel_service[]','hotel_service'];
  // from/country are shared; legacy hotel/stars/rating remain explicit unresolved filters above.
  const nextKeys=['origin','scenario','to','minNights','maxNights','adults','ages','date','searched','favorites','hotels','resorts','meals','operators','flight','amenities','amenityLabels','beach','family','spa','q','min','max','sort'];
- const known=new Set(['from','country','child_count','child_age[]','child_age',...Object.values(aliases).flat(),...unsupported,...attribution]);
+ const known=new Set(['from','country','resortName','child_count','child_age[]','child_age',...Object.values(aliases).flat(),...unsupported,...attribution]);
  const shared=new Set(['from','country','hotel','stars','rating']);
  const modern=new Set([...nextKeys,...shared,...attribution]);
  const value=(p,keys)=>{for(const key of keys){const v=p.get(key);if(v!==null&&v!=='')return v;}return '';};
@@ -58,7 +58,27 @@
  function fromLegacy(query,catalog){
   const input=new URLSearchParams(query),output=new URLSearchParams();
   const modern=nextKeys.filter(key=>input.has(key));if(modern.length)return fail('next_namespace',modern);
-  const restricted=unsupported.filter(key=>input.getAll(key).some(v=>v!==''));if(restricted.length)return fail('unresolved_filters',restricted);
+  // Only the complete messenger handoff defines stars as a minimum and food as a wizard choice.
+  const resort=input.has('resortName');
+  const restricted=unsupported.filter(key=>!(resort&&(key==='stars'||key==='food'))&&input.getAll(key).some(v=>v!==''));
+  if(restricted.length)return fail('unresolved_filters',restricted);
+  if(resort){
+   const required=['from','country','dateFrom','dateTo','daysFrom','daysTill','count_people','resortName'];
+   const allowed=new Set([...required,'child_count','child_age[]','stars','food',...attribution]);
+   if(required.some(k=>!input.get(k))||[...input.keys()].some(k=>!allowed.has(k)||k!=='child_age[]'&&input.getAll(k).length!==1)
+      ||!/^[\p{L} -]{1,64}$/u.test(input.get('resortName'))||!input.get('resortName').trim()
+      ||input.has('child_age[]')&&!input.get('child_count'))return fail('resort_link_invalid',['resortName']);
+   if(input.has('stars')){
+    const min=input.get('stars');
+    if(!/^[1-5]$/.test(min))return fail('unresolved_filters',['stars']);
+    if(min!=='1')output.set('stars',[2,3,4,5].filter(n=>n>=Number(min)).join('|'));
+   }
+   if(input.has('food')){
+    const meal=new Map([['3','BB'],['4','HB'],['5','FB'],['7','AI'],['999','']]).get(input.get('food'));
+    if(meal===undefined)return fail('unresolved_filters',['food']);
+    if(meal)output.set('meals',meal);
+   }
+  }
   const unknown=[...new Set([...input].filter(([key,v])=>v!==''&&!known.has(key)).map(([key])=>key))];if(unknown.length)return fail('unknown_parameters',unknown);
   if(!catalog||!Array.isArray(catalog.departures)||!Array.isArray(catalog.countries)||typeof catalog.text!=='function')return fail('catalog_required',[]);
   if(input.has('from')){
@@ -90,6 +110,18 @@
    if(count!==''&&!/^[0-3]$/.test(count)||rawAges.length>3||count!==''&&Number(count)!==rawAges.length)return fail('party_incomplete',['child_count','child_age[]']);
    if(rawAges.some(age=>!/^\d+$/.test(age.trim())||Number(age)>17))return fail('party_invalid',['child_age[]']);
    output.set('ages',rawAges.map(age=>String(Number(age))).join(','));
+  }
+  if(resort){
+   const country=output.get('country');
+   if(!Array.isArray(catalog.resortRows))return Object.freeze({...fail('resort_catalog_required',['resortName']),country});
+   const normalize=name=>name.trim().toLowerCase().replace(/ё/g,'е').replace(/^(?:о\.\s*|остров\s+)/u,'').replace(/[-\s]+/g,' ');
+   const name=normalize(input.get('resortName'));
+   const rows=catalog.resortRows.filter(row=>String(row.country)===country&&typeof row.name==='string'&&normalize(row.name)===name);
+   if(!name||rows.length!==1||rows[0].name.includes('|')||!['region','subregion'].includes(rows[0].kind)
+     ||!Array.isArray(rows[0].tourvisorIds)||rows[0].tourvisorIds.length!==1||!positive(String(rows[0].tourvisorIds[0])))
+    return fail('resort_unmapped',['resortName']);
+   output.set('resorts',rows[0].name);
+   if(!output.has('ages'))output.set('ages','');
   }
   for(const key of attribution)if(input.has(key))output.set(key,input.get(key));
   // Match the old hydrateUrlState decision; this flag alone performs no request.

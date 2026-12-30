@@ -302,6 +302,12 @@
   let converted=null;
   if(legacy){
    converted=mapper.fromLegacy(input,{...catalog,text:data.text,startDay,endDay});
+   if(converted.code==='resort_catalog_required'){
+    let resortRows;
+    try{resortRows=await data.regions(converted.country);}
+    catch{throw reject('resort_catalog_unavailable',query);}
+    converted=mapper.fromLegacy(input,{...catalog,text:data.text,startDay,endDay,resortRows});
+   }
    if(!converted.ok)throw reject(converted.code,query);
   }else if(input.has('country')&&!catalog.countries.some(row=>String(row.id)===input.get('country'))){
    throw reject('country_unmapped',query);
