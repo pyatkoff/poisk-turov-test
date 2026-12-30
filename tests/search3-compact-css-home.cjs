@@ -165,7 +165,8 @@ const selectors = [
   '.price-inputs label:has([aria-invalid="true"]),.budget-dialog .input[aria-invalid="true"]',
   '.search-field:not(.filter-panel)', ':is(.results-heading, .budget-dialog)',
   ':where(.applied-extras,.calendar-month)', '.search-field:has(#filter-panel)',
-  '.destination-keyboard', '.calendar-navigation',
+  '.destination-keyboard', '.calendar-navigation', '.cards-picker', '.cards+.primary', '#mobile-count~.field',
+  ':is(#result-calendar-compact-note,.field)', '#search-form.search-form-next .inline-search-fields+.field',
   '[data-target="#price-calendar"]', String.raw`.price\\:calendar`
 ];
 const kept = selectors.map((s, i) => s + '{--probe:' + i + ';width:calc(100% - 2px)}');
@@ -173,6 +174,8 @@ const half = Math.floor(kept.length / 2);
 const first = kept.slice(0, half).join('');
 const second = kept.slice(half).join('');
 const resultsAndPreview = [
+  '.cards', '#mobile-count', ':is(#result-calendar-compact-note, #result-calendar-compact-day)',
+  '#search-form.search-form-next .inline-search-fields:not(:empty) + .inline-search-fields:not(:empty)',
   '.recovery-choice', '.recovery-options', '.recovery-count', '.mobile-results .card',
   '#search-form.search-form-next .inline-search-fields', '.included', '.success h3', '.meal-hotel-count',
   '.calendar-card', '.price-strip .date-price', '.quick-chips .chip', '.calendar-heading',
@@ -231,7 +234,8 @@ if (process.argv[2]) {
   const visual = path.join(path.resolve(process.argv[2]), 'visual-search');
   const served = fs.readFileSync(path.join(visual, 'home-form-v1.css'), 'utf8');
   assert.equal(fs.readFileSync(path.join(visual, 'styles.css'), 'utf8'), full);
-  for (const selector of [...resultOnly.slice(1), '@keyframes verification-spin']) {
+  for (const selector of [...resultOnly.slice(1), '.cards{', '#mobile-count{', ':is(#result-calendar-compact-note,#result-calendar-compact-day)',
+    '@keyframes verification-spin']) {
     assert(full.includes(selector) && !served.includes(selector), selector + ' belongs to the result sheet');
   }
   for (const file of ['home-form-v1.js', 'search-form-v1.js', 'entry-app-v1.js']) {
@@ -244,6 +248,7 @@ if (process.argv[2]) {
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');
   const controls = fs.readFileSync(path.join(visual, 'home-mobile-v1.css'), 'utf8');
   assert(controls.startsWith(tag(mobile)));
+  assert(mobile.includes('.cards{') && !controls.includes('.cards{'));
   assert.equal(compactHomeCSS(controls), controls);
   for (const file of ['home-form-v1.js', 'search-form-v1.js']) {
     const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
@@ -271,9 +276,9 @@ if (process.argv[2]) {
     assert(served.includes(selector), selector + ' missing on HOME');
   }
   assert(served.includes('.meal-option>span:not(.meal-hotel-count)'), 'a negative reference still styles the picker');
-  assert(served.includes('.inline-search-fields:not(:empty) + .inline-search-fields:not(:empty)'),
-    'the existing conservative sibling guard also applies to the isolated preview');
-  for (const selector of ['.search-form-next .inline-search-picker', '.included{', '.success{', '.meals-dialog .meal-hotel-count',
+  for (const selector of [
+    '#search-form.search-form-next .inline-search-fields:not(:empty) + .inline-search-fields:not(:empty)',
+    '.search-form-next .inline-search-picker', '.included{', '.success{', '.meals-dialog .meal-hotel-count',
     '.recovery-choice', '.recovery-count', '.recovery-options',
     '.quick-chips', '.date-price', '.filter-search', '.prototype-tools',
     '.preview-disclosure>summary::after', '.expired-package-dialog', '.price-breakdown', '.footer-inner']) {

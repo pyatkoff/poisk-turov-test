@@ -1,8 +1,8 @@
 'use strict';
 // Exercise the production form compiler without a network or a browser.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const {initialFormWork}=require('../scripts/build/search3-js/result-views.cjs');
-const {homeForm}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {initialFormWork,formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
+const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs');
 // Only the navigation-only home omits the inventory-dependent button.
 // Use its real icon emitter to check the mobile breakpoint and fallback.
 {
@@ -30,6 +30,28 @@ const {homeForm}=require('../scripts/build/search3-js/visual-entry.cjs');
   const first=homeFormOnly?'#modal [data-icon]':'#modal [data-icon],#compact-search [data-icon]';
   assert.deepEqual(writes,[[first,'x'],['#search-form [data-icon]','x']]);
  }
+}
+const expectedIcons=new Map();
+// Keep literal picker icons as well as each icon dynamically read from
+// a form or a dialog. Other controllers must retain the complete table.
+{
+ const read=name=>fs.readFileSync(path.resolve(__dirname,'../v2/visual-search',name),'utf8');
+ const page=initialFormWork(formHandoff(read('app.js')),true);
+ const html=read('index.html'),php=read('entry-v1.php');
+ const slim=homeIcons(page,html,php);
+ const table=s=>vm.runInNewContext(s.slice(s.indexOf('const paths ='),s.indexOf('const scrollBehavior='))+'paths');
+ const full=table(page),kept=table(slim);
+ const keys=new Set(['search','x','check','image','back','arrow']);
+ for(const fragment of html.match(/<(form|dialog) id="(?:search-form|modal)"[\s\S]*?<\/\1>/g))
+  for(const [,name]of fragment.matchAll(/data-icon="([a-z]+)"/g))keys.add(name);
+ assert.deepEqual(Object.keys(kept).sort(),[...keys].sort());
+ for(const name of keys)assert.equal(kept[name],full[name],name);
+ assert.equal(Object.keys(full).length-keys.size,8);
+ for(const [name,svg]of Object.entries(full))expectedIcons.set(name,{svg,home:keys.has(name)});
+ assert.equal(homeIcons(page+"icon('heart')",html,php),page+"icon('heart')");
+ assert.equal(homeIcons(page,html.replace('data-icon="x"','data-icon="info"'),php),page);
+ assert.equal(homeIcons(page,html,php.replace('data-icon="[-a-z]+"','data-icon="food"')),page);
+ assert.equal(homeIcons(page,html,php+'\n// unrelated change'),slim);
 }
 // The split controller hydrates the remaining icons before rendering a
 // result. An ordinary first observer delivery needs no second layout read.
@@ -86,6 +108,15 @@ async function check(source,expected,pruned){
  for(const name of ['app','entry-app-v1','public-app-v1','home-form-v1','search-form-v1']){
   const code=fs.readFileSync(path.join(root,name+'.js'),'utf8');
   assert.equal(code.includes('applied-main'),name!=='home-form-v1',name+' applied results summary');
+  for(const [key,{svg,home}]of expectedIcons)
+   assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
+  if(name==='home-form-v1'){
+   const icons=[...code.matchAll(/\bicon\("([a-z]+)"\)/g)].map(m=>m[1]);
+   const dynamic=code.replace(/\bicon\("[a-z]+"\)/g,'').match(/\bicon\([^)]+\)/g);
+   assert.equal(dynamic?.length,1);
+   assert.match(dynamic[0],/^icon\([\w$]+\.dataset\.icon\)$/);
+   assert.deepEqual([...new Set(icons)].sort(),['arrow','back','check','image','search','x']);
+  }
   assert.equal(code.includes('#modal [data-icon]'),name==='home-form-v1'||name==='entry-app-v1',name+' initial icons');
   for(const marker of ['flightPickerSrc','Hotel details load timed out','Offer list load timed out'])
    assert.equal(code.includes(marker),!name.endsWith('-form-v1'),name+' '+marker);
