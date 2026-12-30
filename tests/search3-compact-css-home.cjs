@@ -149,6 +149,13 @@ for (const source of [
   '.filter-panel,/*! keep */.search-field{display:block}',
   '#filter-panel,.field{& .chip{margin:0}}'
 ]) assert.equal(compactHomeCSS(tag(source) + source), tag(source) + source);
+// Result-only summary and contact rules never style a form control.
+{
+ const input='.summary-icon{width:24px}body:has(.compare-tray:not([hidden])) .toast{bottom:155px}'+
+  '.messenger-entry [hidden],[data-messenger-phone-submit][hidden]{display:none!important}';
+ const keep='.toast{bottom:12px}body:has(.form-picker) .toast{bottom:22px}[data-phone][hidden]{display:none}';
+ assert.equal(compactHomeCSS(tag(input)+input+keep),tag(input)+keep);
+}
 const selectors = [
   '#search-form', '.form-picker', '.search-field', '.quick-stars', '.quick-field',
   '.destination-dialog', '.destination-hotel-photo', '.hotel-stars', '#destination-query',

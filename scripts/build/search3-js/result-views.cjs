@@ -391,31 +391,73 @@ function initialFormWork(code,home=false){
   "generation};\n const current=()=>{const parent=modalHistory.at(-1)");
  change(" },delay);\n}\nfunction appliedDestination()",
   " },delay===100&&q.length>=5?60:delay);renderDestination();\n}\nfunction appliedDestination()");
- // Native lazy loading may request the whole picker, including rows
- // below its scroll viewport. Reuse the existing visibility observer.
- // Start visible WebP rows immediately after layout, retain the original
- // JPEG stagger and fallback, and leave browsers without an observer alone.
- change("const defer=!set&&", "const defer=(");
+ // Let native lazy loading discover the first indexed row during insertion.
+ // Additional pages never compete with it. Avoid a simultaneous JPEG src:
+ // changing it on a WebP failure can cause a second request for the same set.
+ change("entries=matches.slice(start,limit).map(h=>{","entries=matches.slice(start,limit).map((h,index)=>{");
+ change("const defer=!set&&","const first=set&&!start&&!index,defer=!first&&(");
  change(".test(url)&&typeof IntersectionObserver==='function';", ".test(url)||set)&&typeof IntersectionObserver==='function';");
- change('class="destination-hotel-image"${set}', 'class="destination-hotel-image"${defer?"":set}');
- change("img.photoTimer=setTimeout(()=>{", "const url=img.dataset.original,set=previewSet(url);img.photoTimer=setTimeout(()=>{");
- change("if(img.isConnected&&img.closest('dialog[open]'))img.src=img.dataset.original;","if(img.isConnected&&img.closest('dialog[open]')){if(set)img.srcset=set;img.src=url;}");
- change("},delay);\n    delay+=250;", "},set?0:delay);\n    if(!set)delay+=250;");
+ change('class="destination-hotel-image"${set} ${defer?', 'class="destination-hotel-image"${defer?"":set} ${first?\'fetchpriority="high" data-original\':set&&!defer?"data-original":defer?');
+ change("e.markup.includes(' data-original=')", "e.markup.includes('fetchpriority=\"low\" data-original=')");
+ change("if(!img.hasAttribute('src')&&!img.observed)", "if(!img.srcset&&!img.hasAttribute('src')&&!img.observed)");
+ // Keep the existing stagger for unindexed originals only. A stale observer
+ // entry can arrive after a new input, pagination or closing the dialog.
+ change('    if(!isIntersecting)continue;',`    if(!img.isConnected||!img.closest('dialog[open]')){observer.unobserve(img);continue;}
+    if(!isIntersecting)continue;
+    const set=previewSet(img.dataset.original);
+    if(set){observer.unobserve(img);img.srcset=set;continue;}`);
+ // The existing bootstrap handles picker images with src. A srcset-only
+ // image owns its recovery even when the optional bootstrap is absent.
+ change("  const restore=()=>img.removeAttribute('srcset');",`  const restore=()=>img.removeAttribute('srcset');
+  if(img.matches('.destination-hotel-image[data-original]:not([src])')){
+   const url=img.dataset.original;
+   img.removeAttribute('data-original');
+   data.catalog.photoSets?.delete(url);
+   setTimeout(()=>{
+    if(img.isConnected&&img.closest('dialog[open]')&&!img.srcset&&!img.hasAttribute('src')){
+     img.fetchPriority='low';img.src=url;
+    }
+   },750);
+  }`);
  // The mobile sheet hides all five field icons. Render them once when
- // widening the viewport. Keep the dialog controls immediately available.
+ // widening the viewport.
  change("const hydrate = () => $$('[data-icon]')","const hydrate = selector => $$(selector)");
  change("hydrate();if(!window.AnyTourPublicBootstrapV1?.selected)",`
- hydrate(homeFormOnly?'#modal [data-icon]':'#modal [data-icon],#compact-search [data-icon]');
  const phoneIcons=matchMedia('(max-width:760px)');
  const paint=()=>hydrate('#search-form [data-icon]');
  if(phoneIcons.matches&&phoneIcons.addEventListener)phoneIcons.addEventListener('change',paint,{once:true});
  else paint();
  if(!window.AnyTourPublicBootstrapV1?.selected)`);
+ // Both regions start hidden. Resolve their static icons on first use
+ // before opening the dialog or measuring the newly visible compact bar.
+ change('function showModal(type,title,kicker,body,wide=false,deferOpen=false){',
+  "function showModal(type,title,kicker,body,wide=false,deferOpen=false){hydrate('#modal [data-icon]');");
+ // No error region is necessary during a pristine, successful bootstrap.
+ // Once present, retain the original retry, focus and clearing path.
+ change(" let node=$('#catalog-error');",` let node=$('#catalog-error');
+ if(!node&&!regionsMissing&&!publicUrlFailure&&!catalogError&&!destinationIds(currentDraftDestination()).length){
+  $('#country').setAttribute('aria-busy',String(!catalogReady));return;
+ }`);
  // Both halves of each option are the same escaped city. Do not elide
  // its explicit value: repeated whitespace must survive form submission.
  change('c.departures.map(x=>`<option value="${esc(data.text(x))}">${esc(data.text(x))}</option>`)',
   'c.departures.map(x=>{const name=esc(data.text(x));return `<option value="${name}">${name}</option>`})');
  if(home){
+  // The navigation form never owns a running inventory or the price
+  // inputs from the results sidebar. Its budget and meal pickers still
+  // validate the draft, without computing discarded inventory counts.
+  assert(code.includes("let searchResponse={key:'',phase:'complete',operators:[...operators],pending:false};"));
+  assert(code.includes("function prepareSearchRun(options={}){\n if(homeFormOnly)return null;"));
+  assert.equal(code.split('filterBudgetEdit={').length,3,'review results budget owner');
+  change(" if(searchResponse.pending||Object.values(searchResponse.providers||{}).includes('loading'))stopSearch();",'');
+  change(` if(currentFilterBudgetEdit(state.filters)){
+  const budget=readBudgetFields($('#min-price'),$('#max-price'));
+  if(!budget.valid){showFilterBudgetValidity(budget);$(budget.invalidMin?'#min-price':'#max-price').focus();return false;}
+ }`, '');
+  change("const model=mealPreviewModel(),preview=$('#meal-result-preview');",
+   "const model=null,preview=$('#meal-result-preview');");
+  change(" const changed=draftTripChanged();\n if(homeFormOnly||!state.hasSearched||changed)",
+   " if(homeFormOnly||!state.hasSearched)");
   // The landing form navigates instead of starting local inventory. Its
   // commit always returns false before the lifecycle can call afterSubmit.
   // Keep the initial compact-bar reset and the pageshow handoff intact.
@@ -435,9 +477,12 @@ function initialFormWork(code,home=false){
   change("const cards=modalType==='hotel-details'?body.querySelector('.hotel-room-cards'):null;", 'const cards=null;');
   change("if(!['all-offers','hotel-details'].includes(previous.type))selectedOffer=previous.offer;", 'selectedOffer=previous.offer;');
   change("if(previous.type==='hotel-details'&&active?.dataset?.action==='select-hotel-offer'&&modalBody.contains(active)){", 'if(false){');
+  change(",recovery=$('#budget-recovery')",'');
+  change('recovery.hidden=true;','');
+  change('<button type="button" class="text-button" id="budget-recovery" data-action="budget-adjust-max" hidden></button>','');
   // Budget recovery belongs to results only. The landing picker returns
   // before generating this button and always navigates for inventory.
-  assert(code.includes('if(homeFormOnly||!state.hasSearched||changed){preview.textContent='));
+  assert(code.includes('if(homeFormOnly||!state.hasSearched){preview.textContent='));
   change(` case 'budget-adjust-max':
  case 'apply-budget':{
   const showMatches=action==='budget-adjust-max';
@@ -448,6 +493,8 @@ function initialFormWork(code,home=false){
   change("   if(inlineSearchPicker?.type==='budget')closeInlineSearchPicker({focus:!showMatches});\n  if(showMatches){searchEditSession=null;draftDestination=null;collapseSearch();}",
    "   if(inlineSearchPicker?.type==='budget')closeInlineSearchPicker({focus:true});");
  }else{
+  change(" if(bar.hidden)rootStyle.removeProperty('--compact-search-clearance');",
+   " if(!bar.hidden)hydrate('#compact-search [data-icon]');\n if(bar.hidden)rootStyle.removeProperty('--compact-search-clearance');");
   // On direct entry the result controls become visible only after the
   // renderer has mounted. This is the common path for warm, cold and retry.
   change('function mount([renderer,...activate]){',"function mount([renderer,...activate]){hydrate('[data-icon]');");

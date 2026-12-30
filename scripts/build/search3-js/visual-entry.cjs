@@ -29,6 +29,13 @@ function syntax(node,rename=false,context=''){
   result[k]=syntax(v,rename,next);
  }return result;
 }
+// These local callback identities are used only by the two form bundles.
+// Neither the DOM listeners, picker helpers nor the internal renderer use
+// Function.name. Terser leaves object keys and public module names intact.
+// Keep the full controller, deferred modules and diagnostic names unchanged.
+const formCallbacks=['syncDestinationViewport','rememberUIRoute','normalizeSearch',
+ 'hotelCountText','countMatchingHotels','paintGeneratedRoots','appendGeneratedRoots',
+ 'compareMealLabels','currentFilterBudgetEdit','showFilterBudgetValidity','readBudgetFields','budgetLabel'];
 // Only direct-call-only declarations inside one private, anonymous IIFE
 // may lose their diagnostic name. Any escape/inspection/shadow or dynamic
 // lookup keeps the name; the default compiler still retains every name.
@@ -192,7 +199,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function homeIcons(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='c6980ef98d9c367d4b822f726128784024c3dcee314ac0216f51685946a7d076'
+ if(hash(code)!=='fddd05a9a83aa67041dd7250d13d1ff8605be4a5dc30f6e3fe52427cf50f7fdd'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  const start=code.indexOf('{',code.indexOf('const paths ='));
@@ -211,7 +218,8 @@ async function homeForm(code,appHash,privateNames=[],standalone=false){
  const forbidden=['renderRealOffer','openFlightPicker','openAnexPackageQuote','renderOfferList','renderResultCards'];
  // Reuse only names proven private on the full app. Keep diagnostic boundaries
  // spelled out so renaming cannot mask a failed reachability check below.
- const keepNames=retainedNames(privateNames.filter(name=>!required.includes(name)&&!forbidden.includes(name)));
+ const keepNames=retainedNames((standalone?privateNames:privateNames.concat(formCallbacks))
+  .filter(name=>!required.includes(name)&&!forbidden.includes(name)));
  const binding='const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;';
  assert.equal(code.split(binding).length,2,'home route guard changed');
  const condition=binding.slice('const homeFormOnly='.length,-1);
@@ -500,7 +508,8 @@ async function build(root,{publicLive=false}={}){
  const {app,view,version,moved,entry}=await require('./live-views.cjs').splitLive(
   appSource,parents,retainedNames(appOwner.private_function_bindings),groupBlockConstants,units,
   fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'),
-  fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter);
+  fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter,
+  retainedNames(appOwner.private_function_bindings.concat(formCallbacks)));
  liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
  function writeView(name,code){
   const target='visual-search/'+name;
