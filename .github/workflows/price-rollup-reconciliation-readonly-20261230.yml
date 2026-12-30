@@ -1,0 +1,63 @@
+name: PRICE historical rollup reconciliation read only
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-rollup-reconciliation-readonly-20261230.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8e67feba5f5cbec7c0908fc1f81729fc201cb6a5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read only rollup dispatcher and reconciliation receipt metadata
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          ssh -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d display_errors=0 -d log_errors=0' <<'AUDIT_PHP'
+          <?php
+          declare(strict_types=1);
+          function need(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);}
+          try {
+            $home=getenv('HOME');need(is_string($home)&&is_dir($home),'home');
+            $root=$home.'/.anytour-price-result';need(realpath($root)===$root&&is_dir($root)&&!is_link($root),'root');
+            function meta(string $p):array {
+              if(is_link($p)||realpath($p)!==$p)return ['type'=>'unavailable'];
+              $st=stat($p);if(!$st)return ['type'=>'unavailable'];
+              $type=is_dir($p)?'dir':(is_file($p)?'file':'other');
+              $m=['type'=>$type,'size'=>$st['size'],'mtime'=>gmdate('c',$st['mtime']),'nlink'=>$st['nlink']];
+              if($type==='file'&&$st['size']<=1048576)$m['sha256']=hash_file('sha256',$p);
+              return $m;
+            }
+            $driver=$root.'/dispatch-rolling-price.sh';$m=meta($driver);need($m['type']==='file'&&$m['size']<=65536,'driver');
+            $src=file($driver,FILE_IGNORE_NEW_LINES);need(is_array($src)&&count($src)<=1500,'source_bound');
+            $hits=[];foreach($src as $i=>$line){if(preg_match('/RECONCILIATION_REQUIRED|pending|receipt|journal|active-release|flock|rolling-price|exit 75|state_file/i',$line)&&!preg_match('/password|secret|token|key_value|authorization/i',$line)){$hits[]=['line'=>$i+1,'code'=>substr($line,0,350)];if(count($hits)>=70)break;}}
+            echo 'PRICE_ROLLUP_DRIVER '.json_encode(['at'=>gmdate('c'),'file'=>$m,'control_lines'=>$hits,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+            $entries=scandir($root);need(is_array($entries)&&count($entries)<=512,'root_entries');
+            $out=[];foreach($entries as $name){if(!preg_match('/\A[A-Za-z0-9._-]{1,120}\z/D',$name)||$name==='.'||$name==='..'||!preg_match('/release|dispatch|pending|receipt|rollup|reconcil|state|journal|lock|result/i',$name))continue;if(preg_match('/password|secret|token|credential|private/i',$name))continue;$out[$name]=meta($root.'/'.$name);if(count($out)>=100)break;}
+            $active=$root.'/active-release';$a=meta($active);$value=null;if($a['type']==='file'&&$a['size']<=256){$v=trim((string)file_get_contents($active,false,null,0,257));if(preg_match('/\A[A-Za-z0-9._-]{1,128}\z/D',$v))$value=$v;}
+            echo 'PRICE_ROLLUP_STATE_METADATA '.json_encode(['at'=>gmdate('c'),'active_release'=>$value,'files'=>$out,'writes'=>0,'supplier_calls'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+          }catch(Throwable $e){fwrite(STDERR,"PRICE_ROLLUP_METADATA_REFUSED ".(preg_match('/\A[a-z_]+\z/D',$e->getMessage())?$e->getMessage():'refused')."\n");exit(2);}
+          AUDIT_PHP
