@@ -200,9 +200,9 @@ function preserveDepartureDraft(source){
 async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter){
  const {core,bind,args,moved}=await partition(modalForm(source));
  const version=hash(JSON.stringify([pins,bind,args,actions]));
- const compact=async code=>{
+ const compact=async (code,form=false)=>{
   const result=await terser.minify(code.replaceAll("window.V2_CONFIG?.search3ContactMode==='messenger-only'","true"),{
-   compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
+   compress:{defaults:false,inline:form,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
     reduce_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
    mangle:{toplevel:false,eval:false,properties:false},keep_fnames:privateNames,keep_classnames:true,
    format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_quoted_props:true,keep_numbers:true}

@@ -340,6 +340,25 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(inline.count(embedded), 1)
         self.assertGreater(inline.index(embedded), inline.index("data-search3-base"))
         self.assertLess(inline.index(url(data)), inline.index(url(entry)))
+        assets = visual / "assets"
+        assets.mkdir(exist_ok=True)
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+            (assets / name).write_bytes((public.ROOT / "v2/visual-search/assets" / name).read_bytes())
+
+        def phone_fonts(doc):
+            return links(doc, rel="preload", **{"as": "font", "crossorigin": "anonymous",
+                                                 "media": "(max-width: 760px)", "type": "font/woff2"})
+
+        expected_fonts = ["/visual-search/assets/" + f for f in ("inter-home-ru-v1.woff2", "inter-form-v1.woff2")]
+        doc = search()
+        self.assertEqual(phone_fonts(doc), expected_fonts)
+        self.assertLess(doc.index(expected_fonts[-1]), doc.index("<style data-search3-initial>"))
+        self.assertFalse(phone_fonts(search("searched=1")))
+        self.assertFalse(phone_fonts(search("origin=1")))
+        (assets / "inter-form-v1.woff2").write_bytes(b"partial")
+        self.assertEqual(phone_fonts(search()), expected_fonts[:1])
+        (assets / "inter-home-v1.woff2").write_bytes(b"partial")
+        self.assertFalse(phone_fonts(search()))
         # Known compiled header rules move to the head exactly once. An
         # altered extract must retain both copies in their original positions.
         backup = [f.read_bytes() for f in (header, critical, base)]
@@ -494,6 +513,22 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(names[1], links(hinted, rel="preload"))
         self.assertNotIn("data-search3-result-hints", self.site.render()[0])
         self.assertNotIn("data-search3-result-hints", self.home("origin=1", "/?origin=1"))
+        self.assertNotIn("data-search3-result-app", hinted)
+        controller = self.site.visual / "public-app-v1.js"
+        tour = self.site.visual / "tour-view-v3.js"
+        tour.write_text("/* tour */")
+        owners = (app, config, bridge, target, self.site.visual / "public-contact-v1.js",
+                  data.parent / "messenger-context-v1.js", data.parent / "messenger-flow-v1.js", tour)
+        proof = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in owners)
+        controller.write_text("/* Search3 liveapp " + proof + " */\n")
+        expected = "/visual-search/public-app-v1.js?v=" + hashlib.sha256(controller.read_bytes()).hexdigest()[:12]
+        ready = self.home()
+        self.assertIn('data-search3-result-app="' + expected + '"', ready)
+        self.assertNotIn(expected, public.Page(ready).scripts)
+        self.assertNotIn(expected, links(ready, rel="preload"))
+        tour.write_text("/* stale */")
+        self.assertNotIn("data-search3-result-app", self.home())
+        self.assertIn("data-search3-result-hints", self.home())
         target.write_text("/* stale */")
         self.assertNotIn("data-search3-result-hints", self.home())
         for owner in (app, form, data, lifecycle, bridge, profiles):
@@ -569,6 +604,38 @@ class HomePaintTest(unittest.TestCase):
             owner.write_bytes(original + b"\n")
             self.assertIn(full, self.home(), name)
             owner.write_bytes(original)
+
+    def test_compact_home_preserves_theme_consumers_and_breakpoints(self):
+        self.site.install_compact_home()
+        for name in ("design-system-v2.css", "site-header-v2.css", "home-v1.css", "site-footer-v1.css"):
+            (self.site.root / name).write_bytes((public.ROOT / "v2" / name).read_bytes())
+        def theme(doc):
+            return doc.split('<style data-search3-sheet="/design-system-v2.css?', 1)[1].split('>', 1)[1].split('</style>', 1)[0]
+        fast = self.home()
+        css = theme(fast)
+        self.assertNotIn("--at-hero-pad-y:", css)
+        self.assertNotIn("/* Approved Site234", fast)
+        self.assertNotIn("{}", css)
+        source = (self.site.root / "design-system-v2.css").read_text()
+        names = set(re.findall(r"var\(\s*(--at-[\w-]+)", fast))
+        self.assertTrue({"--at-brand", "--at-page-edge", "--at-surface"} <= names)
+        for key in names:
+            self.assertEqual(re.findall(key + r":[^;}]+", css), re.findall(key + r":[^;}]+", source), key)
+        self.assertIn("@media(max-width:900px){:root{--at-page-edge:12px}}", css)
+        self.assertIn("@media(max-width:560px){:root{--at-page-edge:10px}}", css)
+        mobile = self.site.visual / "home-mobile-v1.css"
+        mobile.write_text(mobile.read_text() + ".extra{padding:var(--pad, var( --at-hero-pad-y))}")
+        self.assertEqual(theme(self.home()).count("--at-hero-pad-y:"), source.count("--at-hero-pad-y:"))
+        mobile.write_text(mobile.read_text() + ".extra{gap:var(/* other */--at-section-space)}")
+        self.assertIn("--at-section-space:", theme(self.home()))
+        self.assertNotIn("--at-hero-title-max:", theme(self.home()))
+        mobile.write_text(mobile.read_text() + r".extra{gap:var(--at-\73ection-space)}")
+        self.assertIn("--at-hero-title-max:", theme(self.home()))
+        mobile.write_text(mobile.read_text().split("\n")[0] + "\n")
+        shell = self.site.root / "home-v1.css"
+        shell.write_text(shell.read_text() + "\n")
+        self.assertIn("--at-hero-pad-y:", theme(self.home()))
+        self.assertIn("/* Approved Site234", self.home())
 
     def test_inline_home_only_removes_matching_font_definitions(self):
         visual = self.site.visual

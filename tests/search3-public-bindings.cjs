@@ -30,7 +30,8 @@ function box(settings=config(),pathname=settings.publicBase,query=''){
 // pointer over the page, a star or an immediate submit must not start hints.
 function landingHints(){
  const urls=['/visual-search/styles.css?v=0123456789ab','/visual-search/public-data-v1.js?v=abcd01234567'];
- function simulate({connection={},value=urls.join(' '),home=true}={}){
+ const controller='/visual-search/public-app-v1.js?v=abcd12345678';
+ function simulate({connection={},value=urls.join(' '),home=true,desktop=false,app=controller}={}){
   const h=home?box({...config(),entry:'home'},'/'):box(),w=h.context,d=w.document;
   const hints=[],button={},form={querySelector:()=>button};let handler;
   d.getElementById=id=>id==='search-form'?form:null;
@@ -39,6 +40,8 @@ function landingHints(){
   d.createElement=name=>{assert.equal(name,'link');return {};};
   d.head={append:node=>hints.push(node)};
   d.currentScript.dataset.search3ResultHints=value;w.navigator={connection};
+  d.currentScript.dataset.search3ResultApp=app;
+  w.matchMedia=query=>{assert.equal(query,'(min-width: 1024px) and (hover: hover) and (pointer: fine)');return {matches:desktop};};
   h.load('visual-search/public-bootstrap-v1.js');
   const click=(picker,trusted)=>handler?.({isTrusted:trusted,target:{closest:selector=>{
    assert.equal(selector,'button.search-field:enabled,button.quick-field:enabled');return picker;
@@ -50,7 +53,10 @@ function landingHints(){
  }
  assert.deepEqual(simulate(),urls.map((href,i)=>({rel:'prefetch',as:i?'script':'style',fetchPriority:'low',href})));
  for(const connection of [{saveData:true},...['slow-2g','2g','3g'].map(effectiveType=>({effectiveType}))])
-  assert.deepEqual(simulate({connection}),[]);
+  assert.deepEqual(simulate({connection,desktop:true}),[]);
+ assert.deepEqual(simulate({desktop:true}),[...simulate(),{rel:'prefetch',as:'script',fetchPriority:'low',href:controller}]);
+ for(const app of ['',controller+'0','https://invalid.example'+controller,urls[1]])
+  assert.deepEqual(simulate({desktop:true,app}),simulate());
  assert.deepEqual(simulate({home:false}),[]);
  assert.deepEqual(simulate({value:'https://invalid.example'+urls.join(' ')}),[]);
  assert.deepEqual(simulate({value:urls[0]}),[]);
