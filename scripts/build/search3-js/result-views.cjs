@@ -432,10 +432,20 @@ function initialFormWork(code,home=false){
  // before opening the dialog or measuring the newly visible compact bar.
  change('function showModal(type,title,kicker,body,wide=false,deferOpen=false){',
   "function showModal(type,title,kicker,body,wide=false,deferOpen=false){hydrate('#modal [data-icon]');");
+ // Reuse the snapshot already used for submit and the labels during
+ // this synchronous update. Never cache it across edits or retries.
+ change("title=destinationLabel(place,true);","title=destinationLabel(place,true),selectedDay=draftSelectedDate();");
+ change("draftSelectedDate()?departureRangeText(draftSelectedDate(),draftSelectedDate())",
+  "selectedDay?departureRangeText(selectedDay,selectedDay)");
+ assert.equal(code.split('renderCatalogError(').length,3,'review catalog error callers');
+ change(" renderCatalogError(regionsMissing);"," renderCatalogError(regionsMissing,ids,place.country);");
+ change("function renderCatalogError(regionsMissing){","function renderCatalogError(regionsMissing,ids,country){");
+ change("destinationIds(currentDraftDestination()).some(","ids.some(");
+ change("regionsMissing&&resortLoads.get(currentDraftDestination().country)","regionsMissing&&resortLoads.get(country)");
  // No error region is necessary during a pristine, successful bootstrap.
  // Once present, retain the original retry, focus and clearing path.
  change(" let node=$('#catalog-error');",` let node=$('#catalog-error');
- if(!node&&!regionsMissing&&!publicUrlFailure&&!catalogError&&!destinationIds(currentDraftDestination()).length){
+ if(!node&&!regionsMissing&&!publicUrlFailure&&!catalogError&&!ids.length){
   $('#country').setAttribute('aria-busy',String(!catalogReady));return;
  }`);
  // Both halves of each option are the same escaped city. Do not elide
@@ -443,6 +453,15 @@ function initialFormWork(code,home=false){
  change('c.departures.map(x=>`<option value="${esc(data.text(x))}">${esc(data.text(x))}</option>`)',
   'c.departures.map(x=>{const name=esc(data.text(x));return `<option value="${name}">${name}</option>`})');
  if(home){
+  // The landing form omits rating and calendar prices. Only annotate
+  // calls to the known closure factory, never the Intl constructors.
+  assert(code.includes(`function lazyFormatter(Formatter,options){
+ let formatter;
+ return {format:value=>(formatter??=new Formatter('ru-RU',options)).format(value)};
+}`),'review lazy formatters');
+  for(const name of ['ratingFormatter','calendarMonthFormatter']){
+   change('const '+name+'=lazyFormatter(', 'const '+name+'=/*@__PURE__*/lazyFormatter(');
+  }
   // The navigation form never owns a running inventory or the price
   // inputs from the results sidebar. Its budget and meal pickers still
   // validate the draft, without computing discarded inventory counts.

@@ -108,14 +108,25 @@ const excludedHomeSelectors = new Set([
   '.starting-price>.starting-from+strong'
 ]);
 
+// Both empty forms open button pickers. Their only native select (#origin)
+// lives directly under #search-form, outside either field wrapper. Keep the
+// independent mobile control sheet and any unreviewed base revision intact.
+const legacyPickerSelectors = new Set([
+  '.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'
+]);
+
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
+  const buttonForm = code.startsWith('/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n');
   const tree = css.parse(code, { ...strict, positions: true });
   function excludedFromHome(selector) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
+    if (buttonForm && nodes[0]?.type === 'ClassSelector'
+        && (nodes[0].name === 'field-control' || nodes[0].name === 'search-secondary')
+        && legacyPickerSelectors.has(css.generate(selector))) return true;
     // These exact selectors require results or a messenger contact panel.
     // Preserve other :has() arguments and every mixed form selector.
     if (selector.children.first?.name === 'body' || nodes[0]?.type === 'AttributeSelector') {
