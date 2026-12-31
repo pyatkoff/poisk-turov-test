@@ -458,7 +458,7 @@ const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js
 // its private HTTP scope checks. Keep every exported method and its original
 // implementation. Unknown owners and all preview builds keep the full script.
 function publicLocalProvider(source){
- if(hash(source)!=='9db6d964b24d575fd8c0700a8abda7dec2f8db6d0d44cd27e311890ccba1242f')return source;
+ if(hash(source)!=='dda460cd0dc5ac5c77d21ce8e237f37787c72ed631430e3e74b24fbac34d78af')return source;
  const start=source.indexOf('// Compare the complete HTTP intent');
  const api=source.indexOf('const api=Object.freeze({localCandidate,endpoint,offerTour,parse,apply,version:4});');
  const listener=source.indexOf('const lifecycle=root.V2SearchLifecycle');
@@ -474,7 +474,7 @@ async function build(root,{publicLive=false}={}){
   const input=path.resolve(root,relative);assert(input.startsWith(root+path.sep),'source stays inside payload');
   const source=fs.readFileSync(input,'utf8'),privateFunctions=privateBindingAssets.has(relative),preserveFunctions=observedBindings[relative]||[];
   const selected=publicLive&&relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
-  const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=grouped.has(relative)?groupBlockConstants(compiled.code):compiled.code,target=relative;
+  const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=(grouped.has(relative)||source!==selected)?groupBlockConstants(compiled.code):compiled.code,target=relative;
   const output=path.join(root,target);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,code);
   if(relative==='visual-search/public-config-v1.js'){
    assert(source.includes('const config=Object.freeze({')&&source.includes('root.V2_CONFIG=config;')
@@ -552,11 +552,22 @@ async function build(root,{publicLive=false}={}){
   retainedNames(appOwner.private_function_bindings.concat(formCallbacks)),
   adapter.viewOwner?parents.map((pin,i)=>i===3?adapter.viewOwner:pin):parents);
  liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
- function writeView(name,code){
+ function writeView(name,code,parent=appOwner){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);
-  return {source:appOwner.target,source_sha256:appOwner.source_sha256,target,sha256:hash(code),
+  return {source:parent.target,source_sha256:parent.source_sha256,target,sha256:hash(code),
    served:Buffer.byteLength(code),gzip:zlib.gzipSync(code,{level:9}).length};
+ }
+ // A matched LIVE receiver needs both synchronous APIs before public-data.
+ // Preserve each compiled IIFE byte for byte, including the registration
+ // order. Unrecognised LOCAL revisions and previews keep separate scripts.
+ const local=files.find(f=>f.projection==='public-local-api');
+ let publicProfiles;
+ if(local){
+  const profiles=files.find(f=>f.target==='search3-canonical-profiles-v1.js');
+  const header='/* Search3 profiles '+profiles.sha256+' '+local.sha256+' */\n';
+  const body=[profiles,local].map(f=>fs.readFileSync(path.join(root,f.target),'utf8')).join('\n;\n');
+  publicProfiles=writeView('public-profiles-v1.js',header+body,profiles);
  }
  const liveApp=writeView('public-app-v1.js',app);
  const entryApp=writeView('entry-app-v1.js',entry.app);
@@ -609,7 +620,7 @@ async function build(root,{publicLive=false}={}){
   critical+boundary+sheets.base+waiting);
  const cssTotals={initial:cssFiles.reduce((s,f)=>Object.fromEntries(Object.keys(s).map(k=>[k,s[k]+f[k]])),{raw:0,served:0,gzip_before:0,gzip_after:0})};
  const css={schema:1,tool:'css-tree@'+cssTree.version,policy:'exact-AST printing; styles.css also removes overridden declarations with identical selectors or verified #search-form descendants at equal importance when the later media scope is identical or unconditional; empty media blocks removed; retained tokens and order unchanged',graphs:cssGraphs,totals:cssTotals,files:cssFiles};
- const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles};
+ const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
 module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,homeIcons,projectedAPI};

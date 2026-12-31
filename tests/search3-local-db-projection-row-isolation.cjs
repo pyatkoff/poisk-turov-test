@@ -9,6 +9,7 @@ const production=process.argv[2]==='--public-provider';
 const owner=path.join(__dirname,'..','v2','search3-local-db-provider-v1.js');
 const source=fs.readFileSync(production?process.argv[3]:owner,'utf8');
 const sandbox={};
+if(production)sandbox.window=sandbox;
 vm.runInNewContext(source,sandbox,{filename:'search3-local-db-provider-v1.js'});
 const local=sandbox.AnyTourLocalDbProviderV1;
 const digest=char=>char.repeat(64);
@@ -54,10 +55,50 @@ test('projection-local malformed row is withheld while a valid DB-first sibling 
 });
 
 test('listing and identity authority stay snapshot-fail-closed',()=>{
- const badIdentity=stored('e');badIdentity.listing.identity.offer_ref_digest='bad';
- assert.equal(local.parse(payload([stored('b'),badIdentity])),null);
- const badListing=stored('e');badListing.listing.selection_state='enabled';
- assert.equal(local.parse(payload([stored('b'),badListing])),null);
+ assert.equal(local.offerTour.length,2);
+ const legacy=stored('e');delete legacy.listing.identity;
+ assert.equal(local.offerTour(legacy,'101'),null);
+ const kept=local.parse(payload([legacy,stored()]));
+ assert.equal(kept.withheldOfferCount,1);
+ assert.equal(kept.offerCount,1);
+ for(const change of [
+  l=>l.identity=null,l=>l.identity.offer_ref_digest='bad',l=>l.identity.search_ref_digest='bad',
+  l=>l.identity.provider_hotel_ref_digest='bad',l=>l.selection_state='enabled',
+  l=>l.listingPrice.amount='1',l=>l.listingPriceState='final_verified'
+ ]){
+  const row=stored('e');change(row.listing);
+  assert.equal(local.offerTour(row,'101'),null);
+  assert.equal(local.parse(payload([stored(),row])),null);
+ }
+ for(const bad of [{selectionAuthority:true},{scopeDigest:'bad'},{scopeVersion:2}])
+  assert.equal(local.parse({...payload([stored()]),...bad}),null);
+});
+
+test('valid cached rows check identity, price state and optional meal membership once',()=>{
+ const row=stored(),plan={id:7,code:'all-inclusive',nameRu:'Всё включено'};
+ Object.assign(row.listing,{listingPriceState:'final_ready_estimate',priceConfirmationRequired:false,
+  quoteState:'unknown',finalPriceVerified:false});
+ row.stayMatch={source:'anytour-hotel-stay-v2',exactScope:true,meal:{status:'accepted',
+  canonical:{kind:'meal',id:42,hotelId:101,nameRu:'Питание',localKey:'ai',revision:3}}};
+ row.searchMeal={source:'anytour-search-meal-v1',hotelId:101,conceptId:42,conceptRevision:3,plan};
+ const expected=local.offerTour(row,'101');
+ assert.deepEqual({...expected.searchMealPlan},plan);
+ assert.equal(expected.listingPriceState,'final_ready_estimate');
+ assert.equal(expected.selectionEnabled,false);
+ const stale=structuredClone(row);stale.listing.identity.offer_ref_digest=digest('f');stale.searchMeal.conceptRevision++;
+ // Count reads of fields needed only for validation, independent of minified helper names.
+ const reads={};
+ for(const [obj,key] of [[row.listing.identity,'provider_hotel_ref_digest'],[row.listing,'listingPriceState'],[row,'searchMeal']]){
+  const value=obj[key];reads[key]=0;
+  Object.defineProperty(obj,key,{get(){reads[key]++;return value;}});
+ }
+ const [valid,outdated,plain]=local.parse(payload([row,stale,stored('e')])).hotels[0].offers;
+ assert.deepEqual(reads,{provider_hotel_ref_digest:1,listingPriceState:1,searchMeal:1});
+ assert.deepEqual(valid.tour,expected);
+ for(const item of [outdated,plain]){
+  assert.equal(item.tour.searchMealPlan,undefined);
+  assert.equal(item.tour.meal.name,'AI');
+ }
 });
 
 if(production)test('public LOCAL retains the frozen API, validated offers and public endpoint guard',()=>{

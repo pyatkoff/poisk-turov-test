@@ -380,6 +380,7 @@ def build(args) -> dict:
                     ("visual-search/public-contact-v1.js", "prototype-search/lead.js", compiled["contact"]),
                     ("visual-search/public-data-v1.js", "prototype-search/data.js", compiled["liveData"]),
                     ("visual-search/public-app-v1.js", "visual-search/app.js", compiled["liveApp"]),
+                    ("visual-search/public-profiles-v1.js", "search3-canonical-profiles-v1.js", compiled.get("publicProfiles")),
                     ("visual-search/entry-app-v1.js", "visual-search/app.js", compiled["entryApp"]),
                     ("visual-search/result-view-v3.js", "visual-search/app.js", compiled["resultView"]),
                     ("visual-search/entry-styles-v1.css", "visual-search/styles.css", compiled["entryStyles"]),
@@ -389,6 +390,8 @@ def build(args) -> dict:
                     ("visual-search/search-form-v1.js", "visual-search/app.js", compiled["home"]["standalone"]),
                     ("visual-search/search-data-v1.js", "prototype-search/data.js", compiled["home"]["standalone"]["data"]),
                 ):
+                    if target == "visual-search/public-profiles-v1.js" and home is None:
+                        continue
                     need(home["target"] == target and home["source"] == parent
                          and target not in baseline and not (site / target).exists()
                          and "v2/" + target not in source_tree, "public variant owner collision")

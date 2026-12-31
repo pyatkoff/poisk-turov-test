@@ -212,6 +212,16 @@ class PublicCandidateTest(unittest.TestCase):
                                  "--public-provider", str(served)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_public_profiles_preserve_the_compiled_pair_in_order(self) -> None:
+        site = self.live / "site"
+        target = "visual-search/public-profiles-v1.js"
+        owners = [site / "search3-canonical-profiles-v1.js", site / "search3-local-db-provider-v1.js"]
+        pins = " ".join(self.tool.file_metadata(file)["sha256"] for file in owners)
+        payload = f"/* Search3 profiles {pins} */\n".encode() + b"\n;\n".join(file.read_bytes() for file in owners)
+        self.assertEqual((site / target).read_bytes(), payload)
+        self.assertEqual((self.live / "overlay" / target).read_bytes(), payload)
+        self.assertFalse((self.review / "site" / target).exists())
+
     def test_explicit_live_closure_retains_main_and_has_no_offline_or_php_expansion(self) -> None:
         manifest, site = self.live_manifest, self.live / "site"
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")

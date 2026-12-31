@@ -766,6 +766,13 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $graph = array_values(array_diff($graph, $unused));
             }
         }
+        // A results link must pass the URL mapper before any catalog request.
+        // Give the live receiver the capability, never a speculative preload.
+        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
+        $receive = $mode === 'public-live' && $cleanRoute === '/poisk-turov/'
+            && ($config['publicBase'] ?? null) === $cleanRoute
+            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute . '?' . $query
+            && preg_match('/(?:^|&)searched=1(?:&|$)/D', $query);
         // A selected-data adapter must never be paired with the old app.
         // On mixed releases keep the canonical data owner and both messenger
         // scripts. Older complete public adapters are still usable on their own.
@@ -785,6 +792,15 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                     $graph[$index] = $dataScript;
                 }
                 if ($split) {
+                    // Keep the cold form on independent scripts. Only a results
+                    // handoff benefits from packing the adjacent profile pair.
+                    // Mixed installs keep both independent defer tags.
+                    $profiles = '../search3-canonical-profiles-v1.js';
+                    $local = '../search3-local-db-provider-v1.js';
+                    if ($receive && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
+                        && v2_visual_variant($profiles, 'public-profiles-v1.js', [$local], 'profiles', $versions)) {
+                        array_splice($graph, $index - 2, 2, ['./public-profiles-v1.js']);
+                    }
                     $graph = array_values(array_diff($graph, $deferredContact));
                     $app = './public-app-v1.js';
                     $graph[count($graph) - 1] = $app;
@@ -797,13 +813,6 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $tags[] = '<link rel="preload" as="script" href="' . $priority . '" fetchpriority="high">';
             }
         }
-        // A results link must pass the URL mapper before any catalog request.
-        // Give the live receiver the capability, never a speculative preload.
-        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
-        $receive = $mode === 'public-live' && $cleanRoute === '/poisk-turov/'
-            && ($config['publicBase'] ?? null) === $cleanRoute
-            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute . '?' . $query
-            && preg_match('/(?:^|&)searched=1(?:&|$)/D', $query);
         if ($receive) {
             // Validate the query immediately after config. The mapper must
             // complete before the one-shot handoff can start reading data.

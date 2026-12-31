@@ -671,6 +671,45 @@ class PublicEntryTest(unittest.TestCase):
                 finally:
                     owner.write_bytes(original)
 
+        # Packing is optional even with a matched adapter and controller.
+        parents = [self.root / name for name in ("search3-canonical-profiles-v1.js", "search3-local-db-provider-v1.js")]
+        bundle = stamp("public-profiles-v1.js", "profiles", parents)
+        separate = ["/" + path.name for path in parents]
+        packed = "/visual-search/" + bundle.name
+        controller = self.visual / "public-app-v1.js"
+
+        def check_profiles(combined, paired=True):
+            data = "/visual-search/public-data-v1.js" if paired else "/prototype-search/data.js"
+            for query in ("", "utm_source=ads", "searched=0", "searched=1", "country=4&searched=1"):
+                receiver = query in ("searched=1", "country=4&searched=1")
+                expected = [packed] if combined and receiver else separate
+                uri = "/poisk-turov/" + ("?" + query if query else "")
+                html, status = self.render(query=query, uri=uri)
+                self.assertEqual(status["status"], 200)
+                tags = [attrs for tag, attrs in Page(html).nodes if tag == "script" and attrs.get("src")]
+                paths = [attrs["src"].split("?")[0] for attrs in tags]
+                self.assertEqual("/visual-search/public-app-v1.js" in paths, paired)
+                self.assertEqual([p for p in paths if p in [packed, *separate]], expected)
+                index = paths.index(data)
+                self.assertEqual(paths[index - len(expected):index], expected)
+                for attrs, path in zip(tags[index - len(expected):index], expected):
+                    self.assertIn("defer", attrs)
+                    digest = hashlib.sha256((self.root / path.lstrip("/")).read_bytes()).hexdigest()
+                    self.assertEqual(attrs["src"], path + "?v=" + digest[:12])
+
+        check_profiles(True)
+        for target in [*parents, bundle, adapter, controller]:
+            with self.subTest(replaced=target.name):
+                original = target.read_bytes()
+                try:
+                    target.write_bytes(original + b"!" if target in parents else b"partial")
+                    check_profiles(False, target in [*parents, bundle])
+                    if target not in parents:
+                        target.unlink()
+                        check_profiles(False, target == bundle)
+                finally:
+                    target.write_bytes(original)
+
     def test_compact_contact_only_on_matched_public_live_search(self):
         contact = self.visual / "public-contact-v1.js"
         owners = [self.root / "prototype-search/lead.js", self.visual / "app.js",
