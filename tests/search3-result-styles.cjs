@@ -16,9 +16,9 @@ const manifest=JSON.parse(read('asset-size.json'));
 const app=read('entry-app-v1.js'),initial=read('initial-form-v1.css');
 const form=read('home-form-v1.css'),mobile=read('home-mobile-v1.css');
 const styles=read('styles.css'),controls=read('mobile-controls-v1.css');
-const entry=read('entry-styles-v1.css'),code=read('result-styles-v1.js');
+const entry=read('entry-styles-v1.css'),code=read('result-styles-v2.js');
 const url=(name,body)=>'/visual-search/'+name+'?v='+sha(body).slice(0,12);
-const moduleURL=url('result-styles-v1.js',code);
+const moduleURL=url('result-styles-v2.js',code);
 const origin='https://search.test/poisk-turov/';
 for(const [name,text] of [['entryApp',app],['entryStyles',entry],['resultStyles',code]]){
  const meta=manifest[name];
@@ -93,6 +93,7 @@ const dictionary=text=>JSON.parse(text.match(/,("[^"]+")\.split\(" "\)\)/)[1]).s
 const words=dictionary(code);
 assert(words.length>512&&words.length<=768);
 assert(words.some(w=>/^\.[a-z-]+$/.test(w)));
+assert(words.some(w=>/^var\(--[a-z-]+\)$/.test(w)), 'reuse variable references across properties');
 assert(words.some(w=>/^font-size:\d+px$/.test(w)));
 assert(words.some(w=>/^\d+px$/.test(w)), 'common dimensions share a token');
 assert(words.some(w=>/^[a-z-]+:var\(--[a-z-]+\)$/.test(w)), 'keep complete variable references');

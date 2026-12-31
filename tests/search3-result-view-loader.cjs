@@ -6,6 +6,9 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),acor
 
 function functions(file,names,closure=false){
  const text=fs.readFileSync(path.resolve(__dirname,'..',file),'utf8');
+ return extract(text,names,closure);
+}
+function extract(text,names,closure){
  const tree=acorn.parse(text,{ecmaVersion:2022});
  const body=closure?tree.body.at(-1).expression.callee.body.body:tree.body;
  return names.map(name=>{
@@ -50,7 +53,7 @@ const source=new vm.Script(projectedCancel()+'\n'+functions('v2/visual-search/ap
  '\nresultController("current","/result-view-v1.js?v=fixture",4,create=>create(),install)');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(width=390){
+function fixture(width=390,actionHandler=n=>n+1){
  const scripts=[],links=[],messages=[],events={},paints=[],calls=[],timers=new Set();
  const form={hidden:false},button={addEventListener:(type,fn)=>{events[type]=fn;}};
  const results={before:node=>messages.push(node)};
@@ -94,7 +97,7 @@ function fixture(width=390){
   env.window.AnyTourResultViewV1={version,create(){
    if(env.failMount)throw new Error('Renderer setup failed');
    calls.push('create');
-   return [()=>{calls.push('panel');return 'filters';},()=>calls.push('list'),()=>calls.push('rooms'),n=>n+1];
+   return [()=>{calls.push('panel');return 'filters';},()=>calls.push('list'),()=>calls.push('rooms'),actionHandler];
   }};
   scripts.at(-1).onload();
  }
@@ -120,7 +123,79 @@ function fixture(width=390){
  return {env,scripts,links,compact,messages,calls,paints,events,connection,ready,submit,receive,mounted,action,timers};
 }
 
+// Intercept the real projection immediately before the compiler separates
+// the two closures. Keep the loader and its synchronous action gate in play.
+async function checkSummary(){
+ const {splitResults}=require('../scripts/build/search3-js/result-views.cjs');
+ const start=fs.readFileSync(path.resolve(__dirname,'../v2/visual-search/app.js'),'utf8')
+  .replace(/const homeFormOnly=[^;]+;/,"if(window.V2_CONFIG.search3ContactMode!=='messenger-only')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
+ const captured=new Error('captured summary projection');
+ let code;
+ await assert.rejects(splitResults({start,
+  replaceOnce(text,from,to){assert.equal(text.split(from).length,2);return text.replace(from,()=>to);},
+  partition(projected,actions){
+   assert(actions.includes('renderResultSummary'));
+   code=projected;throw captured;
+  }
+ }),error=>error===captured);
+ const prompt='Задайте направление, даты и состав туристов — предложения появятся после поиска.';
+ const owners=['renderResultSummary','resultDeliveryState','canRefineAvailableHotels','onlyProfileOmissions'];
+ if(process.argv[2]){
+  const read=file=>fs.readFileSync(path.resolve(process.argv[2],file),'utf8');
+  const {entryApp,resultView}=JSON.parse(read('visual-search/asset-size.json'));
+  for(const owner of owners)assert(entryApp.onDemand.moved.includes(owner),owner);
+  const initial=read(entryApp.target),lazy=read(resultView.target);
+  assert(initial.includes(prompt)&&!lazy.includes(prompt));
+  const missing='Итог поиска пока не подтверждён';
+  assert(!initial.includes(missing)&&lazy.includes(missing));
+ }
+ const summary={},node={setAttribute(){},classList:{toggle(){}}},blank=()=>'';
+ let reads=0,calls=0;
+ const state={search:{origin:'Москва',country:4}},$=key=>key==='#results-summary'?summary:node;
+ // searchDeliveryIncomplete is also used by the initial budget picker.
+ const render=vm.runInNewContext(extract(code,[...owners,'searchDeliveryIncomplete'],true)+'\nrenderResultSummary',{
+  $,state,responseFor(search){assert.equal(search,state.search);reads++;return x.env.searchResponse;},
+  hotelCountText:n=>n+' отель',get hotels(){return x.env.hotels;}
+ });
+ const x=fixture(390,render);
+ const headings=vm.runInNewContext(extract(code,['renderResultHeadings'],true)+'\nrenderResultHeadings',{
+  $,state,document:{body:node},countryNames:{4:'Турция'},destinationIds:()=>[],
+  appliedDestination:()=>({country:4,resorts:[]}),appliedDestinationNameHTML:blank,destinationLabel:blank,
+  departureScopeValue:blank,durationText:blank,appliedPartyLabel:blank,departureScopeText:blank,esc:blank,
+  renderResultSummary(...args){calls++;return x.action(...args);}
+ });
+ x.env.renderResultHeadings=headings;
+ x.env.renderResults({keepEmptyURL:true});
+ assert.equal(summary.textContent,prompt);
+ x.submit();x.receive(1,'ANEX');x.ready();x.links[0].onload();await settle();
+ assert.equal(summary.textContent,prompt);
+ assert.deepEqual([calls,reads,x.paints.length],[0,0,0],'no summary dispatch or provider reads before mount');
+ x.links[1].onload();await settle();
+ assert.equal(x.paints.length,1);
+ headings(x.paints[0].items,2,false);
+ assert.equal(summary.textContent,'1 отель · 2 варианта тура');
+ assert.deepEqual([calls,reads],[1,1]);
+ // Incremental updates use the same installed action without repainting headings.
+ for(const [response,expected] of [
+  [{pending:true,hotelProfiles:'loading'},'Загружаем данные отелей'],
+  [{phase:'complete',hotelProfiles:'unavailable'},'Итог поиска пока не подтверждён'],
+  [{phase:'complete',hotelProfiles:'unavailable',excludedOfferCount:1},'По выбранным фильтрам'],
+  [{phase:'complete',providers:{anex:'error'}},''],
+  [{phase:'complete',sources:{tourvisor:{status:'partial',continuationFailed:true}}},''],
+  [{phase:'error'},'']
+ ]){
+  const previous=reads;
+  x.env.searchResponse=response;summary.textContent='stale';
+  x.action([],0,false);assert.equal(summary.textContent,expected);
+  assert.equal(reads,previous+1);
+ }
+ const previous=reads;
+ headings([],0,true);assert.equal(summary.textContent,prompt);
+ assert.deepEqual([calls,reads],[1,previous]);
+}
+
 (async()=>{
+ await checkSummary();
  const trusted={isTrusted:true};
  {
   const x=fixture();
@@ -249,5 +324,5 @@ function fixture(width=390){
   }
   await settle();x.mounted();assert.equal(x.paints[0].items[0].id,9);assert.ok(x.calls.includes('focus'));
  }
- console.log('PASS result loader: intent, single mount, live inventory, mobile/desktop, CSS handoff, stale/error/timeout and targeted retries');
+ console.log('PASS result loader: pristine summary, delivery updates, single mount, live inventory, mobile/desktop, CSS handoff, stale/error/timeout and targeted retries');
 })().catch(error=>{console.error(error);process.exitCode=1;});

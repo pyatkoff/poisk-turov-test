@@ -272,7 +272,7 @@ class HomePaintTest(unittest.TestCase):
             "app.js", "public-config-v1.js", "live-bridge.js", "filter-panel-v1.js")]
         data = variant("public-data-v1.js", "publicdata", prototype / "data.js", config)
         contact = variant("public-contact-v1.js", "messenger", prototype / "lead.js", app, config, bridge)
-        tour, results = visual / "tour-view-v3.js", visual / "result-view-v3.js"
+        tour, results = visual / "tour-view-v4.js", visual / "result-view-v4.js"
         tour.write_text("/* selected tour */")
         results.write_text("/* results */")
         # A retained file with the same digest must not mask a stale V3
@@ -294,7 +294,7 @@ class HomePaintTest(unittest.TestCase):
             self.assertEqual(scripts.count(url(panel)), 1)
             self.assertEqual(scripts.count(url(flight)), 1)
             self.assertNotIn("entry-app-v1.js", markup)
-            self.assertNotIn("result-view-v3.js", markup)
+            self.assertNotIn("result-view-v4.js", markup)
             self.assertNotIn("data-result-sheet", markup)
             self.assertEqual(links(markup, rel="stylesheet"), styles)
             hints = links(markup, rel="preload", **{"as": "script"})
@@ -315,7 +315,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
         self.assertNotIn("flight-picker-v18.js", ready)
-        self.assertNotIn("result-view-v3.js", ready)
+        self.assertNotIn("result-view-v4.js", ready)
         self.check_form_hints(ready, url(entry))
         compact = [url(form), url(controls), styles[2]]
         self.assertEqual(links(ready, rel="preload", **{"as": "style"}), compact)
@@ -323,7 +323,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual([(node["href"], node["data-result-sheet"]) for tag, node in public.Page(ready).nodes
                           if tag == "link" and "data-result-sheet" in node], list(zip(compact, styles[:2])))
 
-        module = variant("result-styles-v1.js", "resultstyles", entry, form, controls,
+        module = variant("result-styles-v2.js", "resultstyles", entry, form, controls,
                          visual / "styles.css", visual / "mobile-controls-v1.css")
         base = variant("entry-styles-v1.css", "entrystyles", critical, entry, module, form, controls)
         base.write_text(base.read_text() + ".initial{}/* Search3 base */.form{}")
@@ -515,7 +515,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn("data-search3-result-hints", self.home("origin=1", "/?origin=1"))
         self.assertNotIn("data-search3-result-app", hinted)
         controller = self.site.visual / "public-app-v1.js"
-        tour = self.site.visual / "tour-view-v3.js"
+        tour = self.site.visual / "tour-view-v4.js"
         tour.write_text("/* tour */")
         owners = (app, config, bridge, target, self.site.visual / "public-contact-v1.js",
                   data.parent / "messenger-context-v1.js", data.parent / "messenger-flow-v1.js", tour)

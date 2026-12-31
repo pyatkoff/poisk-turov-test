@@ -6,7 +6,7 @@ const rootDir=path.resolve(__dirname,'..');
 // Optional second pass over the same fixtures, with the actual LIVE pair.
 // Only the canonical adapter supports a configured Andromeda endpoint.
 const selectedBuild=process.argv[2]==='--selected-build'&&path.resolve(process.argv[3]);
-const selectedUnits=selectedBuild&&['public-data-v1.js','tour-view-v3.js'].map(name=>
+const selectedUnits=selectedBuild&&['public-data-v1.js','tour-view-v4.js'].map(name=>
  new vm.Script(fs.readFileSync(path.join(selectedBuild,'visual-search',name),'utf8'),{filename:name}));
 let pairedFixtures=0;
 const prototypeDataSource=fs.readFileSync(path.join(rootDir,'v2/prototype-search/data.js'),'utf8');

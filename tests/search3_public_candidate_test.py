@@ -238,6 +238,13 @@ class PublicCandidateTest(unittest.TestCase):
 
     def test_explicit_live_closure_retains_main_and_has_no_offline_or_php_expansion(self) -> None:
         manifest, site = self.live_manifest, self.live / "site"
+        # Older tabs must still be able to request their matching view.
+        overlay = self.live / "overlay" / "visual-search"
+        self.assertTrue((overlay / "result-styles-v2.js").is_file())
+        self.assertFalse((overlay / "result-styles-v1.js").exists())
+        for stem in ("tour", "result"):
+            self.assertTrue((overlay / f"{stem}-view-v4.js").is_file())
+            self.assertFalse((overlay / f"{stem}-view-v3.js").exists())
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")
         self.assertEqual(manifest["profile"], {"schemaVersion": 1, "profile": "live", "scenario": "family"})
         self.assertFalse(manifest["deployable"])

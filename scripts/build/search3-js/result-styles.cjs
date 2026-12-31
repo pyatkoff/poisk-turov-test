@@ -16,7 +16,7 @@ function inline(source){
 function ranges(base,full){
  // Offsets and slices both use JS strings. Short matches cost more than
  // leaving the declarations to gzip. Bound the work on repetitive input.
- const width=92,lookup=new Map(),parts=[];
+ const width=84,lookup=new Map(),parts=[];
  for(let i=0;i<=base.length-width;i++){
   const key=base.slice(i,i+width);
   if(!lookup.has(key))lookup.set(key,i);
@@ -54,8 +54,9 @@ function packedParts(parts,grouped=false){
  // Literal runs only, not a CSS parser. Keep repeated class names and
  // property/value pairs together when that beats the word dictionary.
  // A selector prefix must stay reusable across pseudo-classes. Allow
- // complete parenthesized values and repeated dimensions in literal gaps.
- const tokens=grouped?/[.#][a-zA-Z-]{3,}|[a-zA-Z-]{3,}(?::[a-zA-Z0-9.%()-]+)?|\d{1,4}(?:px|rem)/g:/[a-zA-Z-]{3,}/g;
+ // standalone var() references, numbered selectors and comma-separated
+ // values. Only pack exact runs, with no whitespace in dictionary keys.
+ const tokens=grouped?/var\(--[a-z-]+\)|[.#][a-zA-Z0-9-]{3,}|[a-zA-Z-]{3,}(?::[a-zA-Z0-9.%(),-]+)?|\d{1,4}(?:px|rem)/g:/[a-zA-Z-]{3,}/g;
  const counts=new Map();
  for(const part of parts){
   if(typeof part!=='string')continue;

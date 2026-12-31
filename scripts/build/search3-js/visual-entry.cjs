@@ -201,11 +201,15 @@ function formLoaderHints(code){
 // The landing form hydrates only #search-form and #modal. These eight
 // paths belong to other views. Keep the complete table if the controller,
 // the markup or the set of icons injected by PHP changes.
-function homeIcons(code,html,php){
+function projectLanding(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
  if(hash(code)!=='e76cb99213fb203446187e13eb981856c5ac68043bb63859dae255fd39b33950'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
+ // On this pinned navigation-only controller every reachable write to
+ // hasSearched is false. Leave writes and the explicit searched=1 handoff
+ // intact. A different owner must be reviewed before folding any reads.
+ code=code.replace(/(?<!\.)\bstate\.hasSearched\b(?!\s*=[^=])/g,'false');
  const start=code.indexOf('{',code.indexOf('const paths ='));
  const table=require('acorn').parseExpressionAt(code,start,{ecmaVersion:2022});
  const omit=new Set(['sort','info','suitcase','heart','sliders','shield','waves','food']);
@@ -232,7 +236,9 @@ async function homeForm(code,appHash,privateNames=[],standalone=false){
  const projected=require('./result-views.cjs').viewportProjection(code,true);
  const input=require('./live-views.cjs').modalForm(projected).replace(calendar,'const omitCalendarPrices='+!standalone+';').replace(binding,`if(!(${condition}))return;const homeFormOnly=true;`);
  const result=await terser.minify(input,{
-  compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
+  compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,
+   ...(!standalone?{inline:true,reduce_funcs:true,arrows:true,computed_props:true,loops:true,switches:true,properties:true,negate_iife:true}:{}),
+   reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:keepNames,keep_classnames:true,
   format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_numbers:true}
  });
@@ -488,7 +494,7 @@ async function build(root,{publicLive=false}={}){
   if(relative==='visual-search/app.js'){
    appSource=source;
    const {initialFormWork,formHandoff}=require('./result-views.cjs');
-   const landing=homeIcons(initialFormWork(formHandoff(source),true),
+   const landing=projectLanding(initialFormWork(formHandoff(source),true),
     fs.readFileSync(path.join(root,'visual-search/index.html'),'utf8'),
     fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'));
    const variant=await homeForm(landing,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
@@ -551,7 +557,7 @@ async function build(root,{publicLive=false}={}){
   fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter,
   retainedNames(appOwner.private_function_bindings.concat(formCallbacks)),
   adapter.viewOwner?parents.map((pin,i)=>i===3?adapter.viewOwner:pin):parents);
- liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
+ liveData.onDemand={target:'visual-search/tour-view-v4.js',version:adapter.version,moved:adapter.moved};
  function writeView(name,code,parent=appOwner){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);
@@ -581,9 +587,9 @@ async function build(root,{publicLive=false}={}){
  }
  const liveApp=writeView('public-app-v1.js',app);
  const entryApp=writeView('entry-app-v1.js',entry.app);
- const resultView=writeView('result-view-v3.js',entry.view);
+ const resultView=writeView('result-view-v4.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
- const tourView=writeView('tour-view-v3.js',view);
+ const tourView=writeView('tour-view-v4.js',view);
  liveApp.onDemand={target:tourView.target,version,moved,deferred};
  assert(liveApp.gzip<appOwner.gzip_after*.82,'split controller must save at least 18% initially');
  const completeGraphs={...graphs,complete_live:[...graphs.live,...graphs.ondemand],complete_offline:[...graphs.offline,...graphs.ondemand],
@@ -614,7 +620,9 @@ async function build(root,{publicLive=false}={}){
   const item=writeView(name,code);
   return {...item,source:home.styles.source,source_sha256:home.styles.source_sha256};
  }
- const resultStyles=styleVariant('result-styles-v1.js',sheets.code);
+ // Offsets are relative to the inline form. Preserve v1 for tabs whose
+ // form predates this compaction, so they need no full CSS recovery.
+ const resultStyles=styleVariant('result-styles-v2.js',sheets.code);
  resultStyles.full_sha256=hash(sheets.full);
  const owners=[home.styles.source,home.mobileStyles.source].map(file=>cssFiles.find(f=>f.target===file));
  assert(resultStyles.gzip<owners.reduce((n,f)=>n+f.gzip_after,0)*.85,'avoid repeating the form CSS');
@@ -633,5 +641,5 @@ async function build(root,{publicLive=false}={}){
  const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,homeIcons,projectedAPI};
+module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI};
 if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

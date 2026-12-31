@@ -486,7 +486,7 @@ function v2_visual_search_live_app(array &$versions): bool
     return v2_visual_variant('app.js', 'public-app-v1.js',
         ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
          '../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js',
-         './tour-view-v3.js'], 'liveapp', $versions);
+         './tour-view-v4.js'], 'liveapp', $versions);
 }
 
 // A mixed deployment or rollback must keep working with the complete graph.
@@ -525,10 +525,10 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
 // keep the independent, versioned stylesheet links.
 function v2_visual_search_result_styles(string $html, array $config, array &$versions): ?string
 {
-    if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v1.js',
+    if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v2.js',
             ['home-form-v1.css', 'home-mobile-v1.css', 'styles.css', 'mobile-controls-v1.css'], 'resultstyles', $versions)
         || !v2_visual_variant('initial-form-v1.css', 'entry-styles-v1.css',
-            ['entry-app-v1.js', 'result-styles-v1.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles', $versions)) return null;
+            ['entry-app-v1.js', 'result-styles-v2.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles', $versions)) return null;
     $path = __DIR__ . '/entry-styles-v1.css';
     if (filesize($path) > 95000) return null;
     $css = file_get_contents($path);
@@ -538,7 +538,7 @@ function v2_visual_search_result_styles(string $html, array $config, array &$ver
     if (count($parts) !== 2 || !$parts[0] || !$parts[1]) return null;
     $full = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
     $mobile = v2_visual_search_public_asset_url('./mobile-controls-v1.css', $config, $versions);
-    $module = v2_visual_search_public_asset_url('./result-styles-v1.js', $config, $versions);
+    $module = v2_visual_search_public_asset_url('./result-styles-v2.js', $config, $versions);
     foreach ([$full, $mobile] as $url) {
         $hint = '<link rel="preload" as="style" href="' . $url . '">';
         $sheet = '<link rel="stylesheet" href="' . $url . '">';
@@ -984,7 +984,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v3.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v4.js'], 'entryapp', $versions);
         if ($progressive) {
             foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
                 $url = v2_visual_search_public_asset_url($owner, $config, $versions);

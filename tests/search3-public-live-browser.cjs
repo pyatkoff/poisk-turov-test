@@ -28,7 +28,7 @@ const homeStylePaths=new Set(['/design-system-v2.css','/home-v1.css','/site-foot
 const phone=['/lead-search-context.js','/visual-search/lead-runtime-v1.js','/prototype-search/lead.js'];
 const contactPath='/visual-search/public-contact-v1.js';
 const publicDataPath='/visual-search/public-data-v1.js';
-const liveAppPath='/visual-search/public-app-v1.js',tourViewPath='/visual-search/tour-view-v3.js';
+const liveAppPath='/visual-search/public-app-v1.js',tourViewPath='/visual-search/tour-view-v4.js';
 const split=files.has(liveAppPath)&&files.has(tourViewPath);
 if(split)lazy.push(tourViewPath);
 const contactOwners=['/prototype-search/messenger-context-v1.js','/prototype-search/messenger-flow-v1.js'];

@@ -2,7 +2,7 @@
 // Exercise the production form compiler without a network or a browser.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {initialFormWork,formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
-const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {homeForm,projectLanding}=require('../scripts/build/search3-js/visual-entry.cjs');
 const {directDestination}=require('../scripts/build/search3-js/live-views.cjs');
 // The waiting view belongs to home. Direct search must still fetch resorts,
 // debounce lookups and display a genuine country error outside the picker.
@@ -96,7 +96,16 @@ const expectedIcons=new Map();
  const read=name=>fs.readFileSync(path.resolve(__dirname,'../v2/visual-search',name),'utf8');
  const page=initialFormWork(formHandoff(read('app.js')),true);
  const html=read('index.html'),php=read('entry-v1.php');
- const slim=homeIcons(page,html,php);
+ const slim=projectLanding(page,html,php);
+ // The projection must not alter writes, the query handoff, URL state
+ // from history, or an unreviewed controller that can own a result.
+ const writes=code=>code.match(/\bstate\.hasSearched\s*=[^=][^;]*/g);
+ assert.deepEqual(writes(slim),writes(page));
+ assert(!slim.match(/(?<!\.)\bstate\.hasSearched\b(?!\s*=[^=])/));
+ assert(slim.includes('searchURLParameters(true)'));
+ const unknown=page.replace('hasSearched:false','hasSearched:true');
+ assert.notEqual(unknown,page);
+ assert.equal(projectLanding(unknown,html,php),unknown);
  const table=s=>vm.runInNewContext(s.slice(s.indexOf('const paths ='),s.indexOf('const scrollBehavior='))+'paths');
  const full=table(page),kept=table(slim);
  const keys=new Set(['search','x','check','image','back','arrow']);
@@ -106,10 +115,10 @@ const expectedIcons=new Map();
  for(const name of keys)assert.equal(kept[name],full[name],name);
  assert.equal(Object.keys(full).length-keys.size,8);
  for(const [name,svg]of Object.entries(full))expectedIcons.set(name,{svg,home:keys.has(name)});
- assert.equal(homeIcons(page+"icon('heart')",html,php),page+"icon('heart')");
- assert.equal(homeIcons(page,html.replace('data-icon="x"','data-icon="info"'),php),page);
- assert.equal(homeIcons(page,html,php.replace('data-icon="[-a-z]+"','data-icon="food"')),page);
- assert.equal(homeIcons(page,html,php+'\n// unrelated change'),slim);
+ assert.equal(projectLanding(page+"icon('heart')",html,php),page+"icon('heart')");
+ assert.equal(projectLanding(page,html.replace('data-icon="x"','data-icon="info"'),php),page);
+ assert.equal(projectLanding(page,html,php.replace('data-icon="[-a-z]+"','data-icon="food"')),page);
+ assert.equal(projectLanding(page,html,php+'\n// unrelated change'),slim);
 }
 // The split controller hydrates the remaining icons before rendering a
 // result. An ordinary first observer delivery needs no second layout read.
@@ -229,6 +238,8 @@ async function check(source,expected,pruned){
    assert.deepEqual([...new Set(dialogs)].sort(),['budget','child-age','dates','departure','destination','destination-replace','guests','meals','nights']);
    assert(code.includes('--compact-search-clearance'),'initial compact bar reset');
    assert(code.includes('pageshow'),'return from a search on the landing form');
+   assert.deepEqual(code.match(/\.hasSearched[^,;)]+/g),Array(4).fill('.hasSearched=!1'));
+   assert(!code.includes('Изменить поиск'),'landing form never edits a local results page');
    const icons=[...code.matchAll(/\bicon\("([a-z]+)"\)/g)].map(m=>m[1]);
    const dynamic=code.replace(/\bicon\("[a-z]+"\)/g,'').match(/\bicon\([^)]+\)/g);
    assert.equal(dynamic?.length,1);

@@ -33,7 +33,7 @@ const actions=[
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
  'calendarStripEntries','refreshSavedView','toggleFavorite',
  'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
- 'syncDrawerViewport','syncPriceViewport',
+ 'syncDrawerViewport','syncPriceViewport','renderResultSummary',
  ...selectedHelpers
 ];
 
@@ -558,6 +558,15 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  // transition. The full list sort and paint are needed only after mount.
  start=replaceOnce(start,'function renderResults(options={}){',
   'function renderResults(options={}){if(!beforeResults(options))renderReadyResults(options);}\nfunction renderReadyResults(options){');
+ // Only the pristine heading exists before mount. Keep its text here and
+ // move provider status, partial-delivery and count formatting together.
+ // The incremental summary callback also requires a painted result status.
+ const empty="$('#results-summary').textContent=";
+ const prompt="'Задайте направление, даты и состав туристов — предложения появятся после поиска.'";
+ start=replaceOnce(start,empty+'pristine?'+prompt+':',empty);
+ start=replaceOnce(start,'failed=!pristine&&!items.length&&resultDeliveryState(', 'failed=!items.length&&resultDeliveryState(');
+ start=replaceOnce(start,'renderResultSummary(items,total,pristine);',
+  'if(pristine)'+empty+prompt+';else renderResultSummary(items,total,false);');
  // Include controller references in the partition graph. Its real arguments
  // (view hash and bindings) only become available after partitioning.
  const anchor='const popularity=window.AnyTourHotelPopularityV1;';
@@ -567,7 +576,7 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
  const version=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('result-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('result-view-v4.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=formHandoff(replaceOnce(fixedModalState(core),marker,controller));

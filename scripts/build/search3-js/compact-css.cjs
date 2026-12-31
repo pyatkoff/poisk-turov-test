@@ -104,6 +104,7 @@ const excludedHomeSelectors = new Set([
   ':is(#result-calendar-compact-note,#result-calendar-compact-day)',
   '#search-form.search-form-next .inline-search-fields:not(:empty)+.inline-search-fields:not(:empty)',
   '.best-tour-meta span+span:before',
+  '.mobile-bottom>button+button',
   '.search-status-compact p+.search-status-actions',
   '.starting-price>.starting-from+strong'
 ]);
@@ -363,7 +364,11 @@ function compactFormDeclarations(code) {
       // Compare literal tokens within the two-sheet entry only. Match
       // :root as a complete rule so custom-property fallbacks stay intact.
       const initial = combined && rule.loc.end.offset <= boundary;
-      const members = combined && rule.prelude.children.toArray().map(text);
+      const members = (buttonForm || combined) && rule.prelude.children.toArray().map(text);
+      // The pinned picker uses grouped rules for widths, label sizes and
+      // radii. A group covers a previous rule only if every selector is
+      // covered at equal priority by a supported literal in the same scope.
+      const grouped = buttonForm && simpleList(members);
       const copyKey = (name, d) => JSON.stringify([media, name, name === ':root' ? text(rule) : text(d)]);
       if (combined && rule.loc.start.offset > boundary
           && (selector === ':root' || members.length > 1 && simpleList(members))) {
@@ -392,6 +397,10 @@ function compactFormDeclarations(code) {
           const shorthand = /^(border)-(?:right|bottom|color)$|^(margin)-(?:left|top|bottom)$/.exec(d.property);
           if (shorthand && [media, []].some(scope => seen.has(
             JSON.stringify([scope, owner, shorthand[1] || shorthand[2], d.important])))) return false;
+        }
+        if (grouped && members.every(name => covered(media, name) || media.length && covered([], name))) return false;
+        if (grouped && members.length > 1 && stable(d.property, text(d.value))) {
+          for (const name of members) seen.add(JSON.stringify([media, name, d.property, d.important]));
         }
         if (!d.property.startsWith('--')) repeated.add(exact);
         if (stable(d.property, text(d.value))) seen.add(key);

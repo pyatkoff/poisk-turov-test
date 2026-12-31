@@ -53,7 +53,7 @@ for (const [prefix, base] of [
 // Positive siblings still need their ancestor. A sibling of an excluded
 // component, a mixed list or a negative selector can target the form.
 const spinner = '@keyframes verification-spin{to{transform:rotate(360deg)}}';
-const resultOnly = ['.range', '.range:disabled', '.best-tour-meta span+span:before',
+const resultOnly = ['.range', '.range:disabled', '.mobile-bottom>button+button', '.best-tour-meta span+span:before',
   '.search-status-compact p+.search-status-actions', '.starting-price>.starting-from+strong'];
 const formOnly = ['.budget-dialog .input', '.best-tour-meta+.field',
   '.search-status-compact~.chip', '.starting-price>.starting-from+strong,.primary', '.field:not(.range)'];
@@ -88,6 +88,18 @@ assert.equal(compactFormDeclarations('@media(screen){' + earlier + later + '}'),
 const narrow = body => '@media(max-width:760px){' + body + '}';
 const field = '.search-field{display:flex;padding:5px}';
 const buttonSheet = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+// Only the audited form can use a later group to eliminate earlier values.
+const packed = css => compactFormDeclarations(buttonSheet + css).slice(buttonSheet.length);
+const wide = '.one,.two,.three{width:44px}';
+const small = '.one,.two{width:20px}';
+assert.equal(packed('.one,.two{width:20px;color:red}' + wide), '.one,.two{color:red}' + wide);
+assert.equal(packed(narrow(small) + wide), wide);
+assert.equal(compactFormDeclarations(small + wide), small + wide);
+for (const unchanged of [
+  '.one,.other{width:20px}' + wide, '.one,.two{width:20px!important}' + wide,
+  small + narrow(wide), small + '.one,.two,.other:future{width:44px}',
+  small + '.one,.two,.three{width:var(--width)}'
+]) assert.equal(packed(unchanged), unchanged);
 const columns = '.search-primary{grid-template-columns:1fr 1.4fr}';
 const tracks = list => '#search-form .search-primary{grid-template-columns:' + list + '}';
 const pinnedGrid = tracks('minmax(0,1.1fr) minmax(142px,.75fr) minmax(0,1fr)');
