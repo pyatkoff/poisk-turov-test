@@ -117,6 +117,23 @@ function destinationFocus(code){
   remove(3);assert.deepEqual([...c.destinationIds(c.destinationChoice)],[1]);assert.equal(c.document.activeElement.dataset.id,'1','removing the trailing chip keeps focus on the preceding chip');
   const input=c.$('#destination-query');input.focus();input.setSelectionRange(2,4);c.renderDestination();
   assert.strictEqual(c.document.activeElement,input,'typing keeps the original input');assert.deepEqual([input.value,input.selectionStart,input.selectionEnd],['hotel',2,4],'paint preserves query and caret');
+  if(process.env.SEARCH3_FACET_HISTORICAL!=='1'){
+   const chip=c.$('[data-action="destination-remove"][data-id="1"]'),footer=c.$('#destination-summary').firstChild;
+   const selection=c.$('#destination-selection'),caption=c.$('.destination-apply-context').firstChild;
+   const status=c.destinationLookup,match=c.matchesHotelQuery;
+   c.matchesHotelQuery=(hotel,q)=>hotel.name.toLowerCase().includes(q);
+   input.value='Zzzz';c.destinationLookup={status:'loading',rows:[]};
+   c.renderDestination(true);
+   assert.strictEqual(chip,c.$('[data-action="destination-remove"][data-id="1"]'),'typing keeps the selected hotel node');
+   assert.strictEqual(footer,c.$('#destination-summary').firstChild,'typing keeps the selection summary');
+   assert.strictEqual(caption,c.$('.destination-apply-context').firstChild);
+   assert(!selection.hidden&&c.$('#destination-results').textContent.includes('Ищем отели'));
+   assert.equal(input.getAttribute('aria-busy'),'true');
+   assert(!c.$('#destination-hotel-1'),'typing still removes stale results');
+   input.value='hotel';c.matchesHotelQuery=match;c.destinationLookup=status;c.renderDestination();
+   assert.equal(input.getAttribute('aria-busy'),'false');
+   assert(c.$('#destination-hotel-1'),'inventory updates still render');
+  }
   choose(2);input.focus();c.handleSearchParameterAction('destination-remove',c.$('[data-action="destination-remove"][data-id="2"]'),2);assert.strictEqual(c.document.activeElement,input,'removing an unfocused chip does not steal query focus');assert.deepEqual([...c.destinationIds(c.destinationChoice)],[1]);
   const apply=c.$('[data-action="apply-destination"]');apply.focus();c.renderDestination();assert.strictEqual(c.document.activeElement,apply,'later paint does not steal footer focus');
   c.$('#destination-hotel-1').focus();c.destinationLookup={status:'complete',rows:[]};c.hotels=[];c.renderDestination();assert.equal(active(),'','a removed row cannot force focus into the input');
@@ -143,7 +160,7 @@ if(source.includes('function filterCheckRowHTML(')){
  assert.notDeepEqual(facet(source.replace('row.hidden=!matches','row.hidden=false'),scenario),facet(source,scenario),'facet query mutation detected');
  const current=facet(source,{...scenario,work:true});assert.equal(current.reads,120,'three row DOM reads per item per refresh');
  if(i>=0){const baseline=fs.readFileSync(process.argv[i+1],'utf8');const old=facet(baseline,{...scenario,work:true});assert.equal(current.reads,old.reads,'dynamic row reads remain fresh');const oldDestination=destination(baseline,{query:'hotel',lookupQuery:'hotel',status:'complete',ready:true});assert.equal(oldDestination.calls,25);console.log(`WORK facet row reads ${old.reads}→${current.reads}; destination normalization unchanged25`);}
- const preference={query:'hotel 1',status:'complete',ready:true};assert.notDeepEqual(destination(source.replace('Number(b.preferred)-Number(a.preferred)','Number(a.preferred)-Number(b.preferred)'),preference).result,destination(source,preference).result,'name ranking mutation detected');
+ const preference={query:'hotel 1',status:'complete',ready:true};assert.notDeepEqual(destination(source.replace('preferred.concat(other)','other.concat(preferred)'),preference).result,destination(source,preference).result,'name ranking mutation detected');
  const work=destination(source,{query:'hotel',lookupQuery:'hotel',status:'complete',ready:true});assert.equal(work.calls,25,'one query normalization plus one per distinct hotel');
  assert.equal(destination(source,{query:'hotel',lookupQuery:'resort',status:'complete',ready:true}).calls,13,'exclude stale remote matches while retaining the 12 local hotels');
 }
@@ -160,7 +177,7 @@ if(source.includes('function filterCheckRowHTML(')){
 {
  const normalize=value=>String(value).toLowerCase(),legacyMatch=(hotel,words)=>words.every(word=>normalize(hotel.name).includes(word));
  const rank=(rows,words)=>{const context={normalizeHotelQuery:normalize,preferenceCalls:0};context.destinationIds=f=>f?.hotelIds?.length?f.hotelIds:f?.hotelId?[f.hotelId]:[];
- vm.createContext(context);vm.runInContext(functions(source,['destinationNameMatches','rankDestinationHotels'])+'\nconst baseDestinationNameMatches=destinationNameMatches;destinationNameMatches=(...args)=>{preferenceCalls++;return baseDestinationNameMatches(...args)};',context);const input=[...rows],output=context.rankDestinationHotels(input,words);assert.deepEqual(input,rows,'ranking keeps the candidate array untouched');return {output,calls:context.preferenceCalls};};
+ vm.createContext(context);vm.runInContext(functions(source,['destinationNameMatches','rankDestinationHotels'])+'\nconst baseDestinationNameMatches=destinationNameMatches;destinationNameMatches=(...args)=>{preferenceCalls++;return baseDestinationNameMatches(...args)};',context);const input=[...rows],output=[...context.rankDestinationHotels(input,words)];assert.deepEqual(input,rows,'ranking keeps the candidate array untouched');return {output,calls:context.preferenceCalls};};
  for(let seed=0;seed<500;seed++){
   const words=seed%7===0?[]:seed%5===0?['hotel','preferred']:['preferred'],rows=Array.from({length:seed%31},(_,i)=>({id:seed*100+i,name:(i*17+seed)%4?'ordinary '+i:'preferred hotel '+i}));
   const expected=[...rows].sort((a,b)=>Number(legacyMatch(b,words))-Number(legacyMatch(a,words))),actual=rank(rows,words).output;

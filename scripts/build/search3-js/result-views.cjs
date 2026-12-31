@@ -406,10 +406,10 @@ function initialFormWork(code,home=false){
  // hotel identity checks, cancellation and the complete server response.
  // Start the timer before painting "searching" so a slow frame counts
  // towards the typing delay. Paste and explicit retries still run at once.
- change("generation};renderDestination();\n const current=()=>{const parent=modalHistory.at(-1)",
+ change("generation};renderDestination(delay===100);\n const current=()=>{const parent=modalHistory.at(-1)",
   "generation};\n const current=()=>{const parent=modalHistory.at(-1)");
  change(" },delay);\n}\nfunction appliedDestination()",
-  " },delay===100&&q.length>=5?60:delay);renderDestination();\n}\nfunction appliedDestination()");
+  " },delay===100&&q.length>=5?60:delay);renderDestination(delay===100);\n}\nfunction appliedDestination()");
  // Let native lazy loading discover the first indexed row during insertion.
  // Additional pages never compete with it. Avoid a simultaneous JPEG src:
  // changing it on a WebP failure can cause a second request for the same set.

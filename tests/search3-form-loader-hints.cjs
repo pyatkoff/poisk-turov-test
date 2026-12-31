@@ -147,11 +147,11 @@ const expectedIcons=new Map();
  const mount=compiler.slice(compiler.indexOf(' function mount('),compiler.indexOf(' function load(){return prepare()'));
  for(const home of [true,false]){
   const source=initialFormWork(app+'\n'+mount,home);
-  const input={value:''},timers=new Map(),paint=[],history=[];
+  const input={value:''},timers=new Map(),paint=[],history=[],typing=[];
   const ctx={AbortController,$:()=>input,destinationChoice:{country:'4'},catalogLoadGeneration:1,
    countryNames:{4:'Турция'},destinationLookup:{},destinationCountryList:false,destinationRequest:null,
    destinationTimer:null,destinationHotelPageSize:8,destinationHotels:new Map(),
-   homeDestinationWaitingForCatalogue:()=>false,renderDestination:()=>paint.push(timers.size),
+   homeDestinationWaitingForCatalogue:()=>false,renderDestination:inputOnly=>{paint.push(timers.size);typing.push(inputOnly===true)},
    clearTimeout(key){timers.delete(key)},setTimeout(fn,delay){timers.set(fn,delay);return fn}};
   const slice=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i,a);return source.slice(i,j);};
   vm.runInNewContext(slice('function cancelDestinationLookup(','function syncDestinationViewport(')+
@@ -165,6 +165,10 @@ const expectedIcons=new Map();
   assert.deepEqual(paint,[0,1,1,1,1,1]);
   input.value='Belek';ctx.lookupDestination(0);
   assert.deepEqual([...timers.values()],[0]);
+  assert.deepEqual(typing,[false,true,true,true,true,true,false],'only pending keyboard searches skip selection paint');
+  const explicit=ctx.destinationRequest;
+  ctx.lookupDestination(100);
+  assert(explicit.signal.aborted&&ctx.destinationRequest!==explicit,'same raw query can request a fresh result');
  }
 }
 const controls=['openDates','openDeparture','openDestination','openGuests','openNights','openMeals','openBudget','commitSearchDraft'];
