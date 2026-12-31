@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ae907d59c9e05964b6d65bca1beb60ff990c7601'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd8a0fcdfefcc1c6799b9e9d9b5dee1673f935504'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -302,9 +302,9 @@ jobs:
             $rawFeed=$readPublic('https://app.anytoour.ru/feed/hotel-posts-telegram.xml',4000000);
             $xml=new DOMDocument();$feedOk=$rawFeed!==''&&@$xml->loadXML($rawFeed,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
             $xp=new DOMXPath($xml);
-            foreach(array_intersect($cohort[1],$ads['waiting']??[]) as $i=>$id){
+            foreach($cohort[1] as $i=>$id){
                 $item=$ads['confirmed'][$id]??[];$mid=(int)($item['mid']??0);
-                $row=['position'=>$i,'verified'=>($item['state']??'')==='verified','expired'=>stamp($item['observed_at']??null)<time()-86400,'xml_ok'=>$feedOk];
+                $row=['position'=>$i,'verified'=>($item['state']??'')==='verified','waiting'=>in_array($id,$ads['waiting']??[],true),'pending'=>isset($ads['pending'][$id]),'expired'=>stamp($item['observed_at']??null)<time()-86400,'xml_ok'=>$feedOk];
                 $node=$xp->query('//offer[@id="tg_'.(int)$id.'"]')->item(0);
                 $u=$node?$xp->evaluate('string(url)',$node):'';
                 $row['routed']=$mid>0&&in_array($u,['https://t.me/anytour/'.$mid,'https://t.me/any_toour/'.$mid],true);
