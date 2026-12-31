@@ -621,7 +621,8 @@ function lookupDestination(delay=0){
  if(!destinationCountryList&&!homeDestinationWaitingForCatalogue()&&(status==='loading'||status==='complete')
   &&requestQuery===q&&destinationLookup.rawQuery!==rawQuery&&destinationLookup.country===country
   &&destinationLookup.generation===generation&&!destinationRequest?.signal.aborted){
-  destinationLookup.rawQuery=rawQuery;return;
+  // Preserve the exact input for Back/Forward, even when the lookup key is unchanged.
+  destinationLookup.rawQuery=rawQuery;rememberUIRoute();return;
  }
  destinationCountryList=false;cancelDestinationLookup();destinationResolvedQuery='';destinationHotelLimit=destinationHotelPageSize;$('#modal-body').scrollTop=0;
  if(homeDestinationWaitingForCatalogue()||!countryNames[country]||q.length<2){renderDestination();return;}

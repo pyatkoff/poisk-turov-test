@@ -328,8 +328,25 @@ if (process.argv[2]) {
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');
   const controls = fs.readFileSync(path.join(visual, 'home-mobile-v1.css'), 'utf8');
   assert(controls.startsWith(tag(mobile)));
+  // The full mobile sheet still owns legacy selects and flex dates.
+  // Both compact forms have a hidden origin select outside the button row.
+  for (const file of ['index.html','entry-v1.php','public-entry-v1.php'])
+    assert(!/flex-dates|more-filters/.test(visualText(file)), file + ' now includes legacy controls');
+  assert(!/flex-dates|more-filters/.test(fs.readFileSync(path.join(root,'home-v1.php'),'utf8')));
   assert(mobile.includes('.cards{') && !controls.includes('.cards{'));
   assert.equal(compactHomeCSS(controls), controls);
+  for (const selector of ['.intro .more-filters', '.flex-dates button', '.search-secondary select', '.search-secondary label']) {
+    assert(mobile.includes(selector) && !controls.includes(selector), selector);
+  }
+  assert(controls.includes('.destination-selection button{min-height:44px}'));
+  const legacyMobile = '.destination-selection button,.flex-dates button{min-height:44px}';
+  assert(compactHomeCSS(tag('unknown mobile') + legacyMobile).includes(legacyMobile));
+  assert(compactHomeCSS(tag(mobile) + '.flex-dates .active{display:block}').includes('.flex-dates .active'));
+  assert(controls.includes('.quick-field > span:first-child{font-size:14px}'));
+  for (const file of ['home-form-v1.js','entry-app-v1.js','search-form-v1.js']) {
+    const code = fs.readFileSync(path.join(visual,file),'utf8');
+    assert(!/flex-dates|more-filters/.test(code), file);
+  }
   for (const file of ['home-form-v1.js', 'search-form-v1.js']) {
     const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
     for (const omitted of ['recovery-options', 'recovery-choice', 'recovery-count', 'mobile-results',
@@ -341,8 +358,8 @@ if (process.argv[2]) {
       assert(!bundle.includes(omitted), file + ': review the CSS for ' + omitted + ' before using it on a form');
     }
   }
-  for (const selector of ['.search-secondary select', '.quick-category legend', '.quick-field > span:first-child',
-    '.destination-countries button', '.destination-selection button', '.flex-dates button', '.date-selection-price',
+  for (const selector of ['.quick-category legend', '.quick-field > span:first-child',
+    '.destination-countries button', '.destination-selection button', '.date-selection-price',
     '.modal-header .icon-button', '#modal-back', '.counter button', '.ages label', '.form-row label', '.toast']) {
     assert(controls.includes(selector), selector + ' missing on HOME mobile');
   }

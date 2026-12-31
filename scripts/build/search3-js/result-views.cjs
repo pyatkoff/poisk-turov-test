@@ -312,6 +312,8 @@ function offerFunctions(source){
 // The filter drawer and the two price footers can only be opened after
 // mounting results. Leave keyboard handling for the form in the entry and
 // keep the exact order of DOM reads and writes once the view is connected.
+const applicationViewport="application=['selected-tour','provider-application','anex-application'].includes(modalType)&&!!m.querySelector('#prototype-lead-form')";
+const consentViewport=`const agreement=m.classList.contains('application-dialog')&&field.matches('input[type="checkbox"][name="consent"]');`;
 function viewportProjection(code,home=false){
  const start=code.indexOf('function syncDestinationViewport(){');
  if(home&&start<0)return code;
@@ -324,8 +326,12 @@ function viewportProjection(code,home=false){
  const price=owner.indexOf(' // When the fixed price consumes');
  const focus=owner.indexOf(' if(m.open&&(v?.scale||1)<=1.01){');
  const view=home?'':'function syncDrawerViewport(v){'+owner.slice(drawer,shared)+'}\nfunction syncPriceViewport(m){'+owner.slice(price,focus)+'}\n';
- return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
-  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
+ const dialog=owner.slice(0,drawer);
+ // The home form navigates on submit. It never mounts the contact form.
+ const prefix=home?dialog.replace(applicationViewport,'application=false'):dialog;
+ const fields=home?owner.slice(focus).replace(consentViewport,'const agreement=false;'):owner.slice(focus);
+ return code.slice(0,start)+prefix+(home?'':' syncDrawerViewport(v);\n')+
+  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+fields+view+code.slice(end);
 }
 // The guarded public controller renders only messenger actions in the
 // contact dialog. Neither a lead form nor its phone field can consume
@@ -334,9 +340,8 @@ function messengerViewport(source,replaceOnce){
  if(!source.includes("window.V2_CONFIG.search3ContactMode!=='messenger-only'")||
     !source.includes("throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;"))
   throw Error('Messenger viewport requires the LIVE contact guard');
- source=replaceOnce(source,
-  "application=['selected-tour','provider-application','anex-application'].includes(modalType)&&!!m.querySelector('#prototype-lead-form')",
-  'application=false');
+ source=replaceOnce(source,applicationViewport,'application=false');
+ source=replaceOnce(source,consentViewport,'const agreement=false;');
  return replaceOnce(source,
   `const price=m.querySelector('.footer-total'),phone=body.querySelector('[name="phone"]');
   if(price&&phone&&body.clientHeight>0&&price.getBoundingClientRect().height>0){`,

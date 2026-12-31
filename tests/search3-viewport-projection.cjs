@@ -9,7 +9,8 @@ const anchor="window.visualViewport?.addEventListener('resize',syncDestinationVi
 const source=app.slice(app.indexOf('function syncDestinationViewport(){'),app.indexOf(anchor)+anchor.length);
 const projected=viewportProjection(source),form=viewportProjection(source,true);
 assert.throws(()=>viewportProjection(source.replace('drawerKeyboard=','drawerChanged=')),/viewport owner/);
-assert.doesNotMatch(form,/filter-panel|footer-total|scrolling-price/);
+assert.doesNotMatch(form,/filter-panel|footer-total|scrolling-price|prototype-lead-form|name="consent"/);
+assert.match(source,/name="consent"/);
 // The compiled receiver and deferred result view share the same LIVE
 // restriction. Keep the original controller usable with a phone input.
 const guard="if(window.V2_CONFIG.search3ContactMode!=='messenger-only')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;";
@@ -68,6 +69,7 @@ if(process.argv[2]){
 
  for(const name of ['entry-app-v1','home-form-v1','search-form-v1','result-view-v3']){
   const code=fs.readFileSync(path.resolve(process.argv[2],'visual-search',name+'.js'),'utf8');
+  assert(!code.includes('input[type="checkbox"][name="consent"]'),name+' cannot mount the phone form');
   for(const marker of ['--filter-viewport-height','application-scrolling-price'])
    assert.equal(code.includes(marker),name==='result-view-v3',name+' '+marker);
  }

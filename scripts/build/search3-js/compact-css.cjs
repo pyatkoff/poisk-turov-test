@@ -110,7 +110,7 @@ const excludedHomeSelectors = new Set([
 
 // Both empty forms open button pickers. Their only native select (#origin)
 // lives directly under #search-form, outside either field wrapper. Keep the
-// independent mobile control sheet and any unreviewed base revision intact.
+// remaining mobile controls and any unreviewed revision intact.
 const legacyPickerSelectors = new Set([
   '.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'
 ]);
@@ -137,6 +137,7 @@ function directFormCSS(code) {
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
+  const mobileForm = code.startsWith('/* Search3 home 73d12080717fa31a91a7292b9728ab5f9ae60a3fce97286dcc23f93041e43c1d */\n');
   const buttonForm = code.startsWith(buttonFormStamp);
   if (buttonForm && code.endsWith(firstPaint)) code = code.slice(0, -firstPaint.length);
   const tree = css.parse(code, { ...strict, positions: true });
@@ -144,7 +145,9 @@ function compactHomeCSS(code) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
-    if (buttonForm && nodes[0]?.type === 'ClassSelector'
+    if (mobileForm && nodes[0]?.type === 'ClassSelector' && nodes[0].name === 'flex-dates'
+        && css.generate(selector) === '.flex-dates button') return true;
+    if ((buttonForm || mobileForm) && nodes[0]?.type === 'ClassSelector'
         && (nodes[0].name === 'field-control' || nodes[0].name === 'search-secondary')
         && legacyPickerSelectors.has(css.generate(selector))) return true;
     // These exact selectors require results or a messenger contact panel.
@@ -176,6 +179,13 @@ function compactHomeCSS(code) {
         const inner = project(node.block, content, b - 1);
         if (inner.trim() || text.includes('/*')) output += code.slice(a, content) + inner + '}';
       } else if (node.type === 'Rule' && node.prelude?.type === 'SelectorList' && !text.includes('/*')) {
+        // The reviewed mobile list includes a :first-child alongside
+        // the obsolete trigger. Preserve both live selectors exactly.
+        if (mobileForm && text === '.quick-category legend,\n  .quick-field > span:first-child,\n  .intro .more-filters{font-size:14px}') {
+          output += '.quick-category legend,\n  .quick-field > span:first-child{font-size:14px}';
+          offset = b;
+          continue;
+        }
         const selectors = node.prelude.children.toArray();
         const kept = selectors.filter(s => !excludedFromHome(s));
         // A single unsupported selector can invalidate the entire list.

@@ -147,11 +147,11 @@ const expectedIcons=new Map();
  const mount=compiler.slice(compiler.indexOf(' function mount('),compiler.indexOf(' function load(){return prepare()'));
  for(const home of [true,false]){
   const source=initialFormWork(app+'\n'+mount,home);
-  const input={value:''},timers=new Map(),paint=[],history=[],typing=[];
+  const input={value:''},timers=new Map(),paint=[],history=[],typing=[],saved=[];
   const ctx={AbortController,$:()=>input,destinationChoice:{country:'4'},catalogLoadGeneration:1,
    countryNames:{4:'Турция'},destinationLookup:{},destinationCountryList:false,destinationRequest:null,
    destinationTimer:null,destinationHotelPageSize:8,destinationHotels:new Map(),
-   homeDestinationWaitingForCatalogue:()=>false,renderDestination:inputOnly=>{paint.push(timers.size);typing.push(inputOnly===true)},
+   rememberUIRoute:()=>saved.push(input.value),homeDestinationWaitingForCatalogue:()=>false,renderDestination:inputOnly=>{paint.push(timers.size);typing.push(inputOnly===true)},
    clearTimeout(key){timers.delete(key)},setTimeout(fn,delay){timers.set(fn,delay);return fn}};
   const slice=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i,a);return source.slice(i,j);};
   vm.runInNewContext(slice('function cancelDestinationLookup(','function syncDestinationViewport(')+
@@ -160,6 +160,7 @@ const expectedIcons=new Map();
    input.value=text;ctx.lookupDestination(100);
    assert.deepEqual([...timers.values()],ms===null?[]:[ms]);history.push(ctx.destinationRequest);
   }
+  assert.deepEqual(saved,['Rixos '],'save untrimmed input without repainting or restarting the timer');
   assert.equal(history[4],history[5]);
   assert(history[4].signal.aborted);
   assert.deepEqual(paint,[0,1,1,1,1,1]);
