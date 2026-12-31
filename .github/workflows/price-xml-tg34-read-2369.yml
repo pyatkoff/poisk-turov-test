@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '69d6d04f612a5364fc6db1d0063cd120f1b14265'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd003a5011cf8e9814620d16b0918b6fb9bb5eaf2'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -315,6 +315,15 @@ jobs:
                     if($seen<time()-86400)$kind.='-aged';
                     if(isset($j['holds'][$id]) && ($j['holds'][$id]['reason']??'')!=='unconfirmed_provider_attempt_unchanged')$kind.='-other_origin';
                     if(isset($j['holds'][$id]) && ($j['completed'][$id]['operation']??'')===($j['holds'][$id]['operation']??null))$kind.='-original_closed';
+                }
+                if(in_array($id,[240,497,1421,1649,1716,2436,28326],true)){
+                    $kind.=$id===240?'-clock_candidate':'-other_copy';
+                    $original=$j['telegram_confirmed'][$id]??[];
+                    $orig=(int)stamp($original['observed_at']??null);
+                    $kind.=($original['record_id']??null)===($mark['record_id']??'')?'-same_mark':'-not_same';
+                    $kind.=$orig && str_contains($offers[$id]??'',gmdate('d.m.Y, H:i',$orig+10800))?'-original_fresh':'-original_other';
+                    $kind.=$orig && $orig===$seen?'-same_seen':'-other_seen';
+                    $kind.=isset($j['telegram_pending'][$id])?'-open':'-closed';
                 }
                 $groups[$kind]=($groups[$kind]??0)+1;
             }
