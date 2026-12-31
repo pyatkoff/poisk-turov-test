@@ -13,7 +13,7 @@ class Test(unittest.TestCase):
  def policy(self):return {'user':{'login':'pyatkoff','id':226193297},'body':'PRICE_READY_POLICY '+json.dumps({'state':'active','expires_at':'2099-01-01T00:00:00Z'})}
  def result(self):return {'native_receipt_read':False,'mode':'independent_ready_publication','new_posts':0,'supplier_calls':0,'site_writes':0,'ok':True,'ready_receipt':{'receipt_sha256':'b'*64,'generation':'c'*64},'scanned_pairs':2,'plan_offers':2,'held_pairs':0,'plan_unread':0,'channel_delivery':{'xml':{'confirmed':[1,2]},'telegram':{'existing':[1],'unchanged_terms':[],'held':{'2':'telegram_readback_pending'}},'max':{'post_writes':0}},'telegram_ads':{'registered':[],'waiting':0}}
  def test_exact_owner_exclusion_publisher_pair(self):
-    self.assertEqual(w.BUNDLE, '7107fee84c004178dad2d716c614a59fae5011fe1bb3100bc5f622fd94994b4d')
+    self.assertEqual(w.BUNDLE, 'e5a28baa8276ecad9da44bd8c0e1c2b6f41748cacb9889c91cf8721c6265db2f')
     self.assertEqual(w.relay.BUNDLE,w.BUNDLE)
     self.assertEqual(w.sha_file(w.Path(w.relay.__file__).resolve(),65536),w.RELAY_SHA)
  def test_ad_visibility_does_not_change_existing_post_or_scanned_pair_counts(self):
@@ -62,6 +62,17 @@ class Test(unittest.TestCase):
  def test_php_empty_associative_arrays_are_valid(self):
     x=self.result();x['channel_delivery']['telegram']['held']=[];x['channel_delivery']['telegram_waiting_ids']=[];x['telegram_ads']['waiting']=0
     v=w.summarize_result(x);self.assertEqual((v['state'],v['telegram_new_pending'],v['additional_waiting']),('published',0,0))
+ def test_ready_evidence(self):
+    x=self.result()
+    x.update(ready_issues=['primary','verification'],ready_primary_pending=1,ready_additional_pending=0,
+             ready_active_held=0,no_fresh_observation_pairs=3,result_status='partial')
+    v=w.summarize_result(x)
+    for k in ('result_status','ready_issues','ready_primary_pending','ready_additional_pending','ready_active_held','no_fresh_observation_pairs'):
+        self.assertEqual(v[k],x[k])
+    self.assertIsNone(w.summarize_result(dict(x,ready_issues=['unknown']))['ready_issues'])
+    self.assertIsNone(w.summarize_result(dict(x,ready_primary_pending=False))['ready_primary_pending'])
+    self.assertIsNone(w.summarize_result(self.result())['ready_issues'])
+    self.assertEqual(w.summarize_result(dict(x,ready_issues=[]))['ready_issues'],[])
  def test_optional_counter_missing_is_not_zero(self):
     x=self.result();x['channel_delivery'].pop('telegram_waiting_ids',None);x['telegram_ads']['waiting']=[]
     v=w.summarize_result(x);self.assertEqual(v['state'],'published_report_incomplete');self.assertIsNone(v['primary_waiting']);self.assertEqual(v['additional_waiting'],0)
