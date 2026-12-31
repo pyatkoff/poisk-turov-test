@@ -2,6 +2,7 @@
 from pathlib import Path
 import collections, json, hashlib, re, datetime as dt, sys, time
 import urllib.parse as u
+from handoff import MEALS as meals, check_route, in_calendar
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
@@ -37,7 +38,7 @@ def save(p,obj):
     Path(p).write_text(json.dumps(obj,ensure_ascii=False))
 
 def setup():
-    global tv,m,mx,items,countries,meals,today
+    global tv,m,mx,items,countries,today
     snapshot=load('xml-price.json')
     assert snapshot['reviewOnly'] and snapshot['days']==90
     today=dt.date.fromisoformat(snapshot['asOf'][:10])
@@ -52,7 +53,6 @@ def setup():
     assert ids==snapshot['ids'] and 0<len(ids)<=2500
     base='https://anytoour.ru/_preview/search3-local-candidate/data/'
     countries={x['name']:x for x in api(base+'search3-destination-read-v1.php?action=countries&departureId=1')['items']}
-    meals={3:'Завтраки',4:'Полупансион',7:'Всё включено',9:'Ультра всё включено'}
     m={};items={}
     from concurrent.futures import ThreadPoolExecutor
     def fetch_batch(i):
@@ -82,7 +82,7 @@ def setup():
 def route(k,o):
  h=items[m[k]]
  q=dict(country=countries[h['country']['name']]['id'],hotel=m[k],origin='Москва',adults=2)
- if o:
+ if o and in_calendar(o,today):
   q.update({'from':o['departureDate'],'to':o['departureDate'],'minNights':o['nights'],'maxNights':o['nights']})
   if o['meal'] in meals.values():q['meals']=o['meal']
  q['searched']=1
@@ -152,18 +152,37 @@ def controls(o):
     <div id="ages"></div><button class="action">Рассчитать на мои даты →</button></form></details>
     <script>
     const get=id=>document.getElementById(id);
-    get('start').min=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
+    // Match the browser-local Search3 calendar, including across DST changes.
+    function syncDates(){
+        const now=new Date(),dateAt=offset=>new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()+offset)).toISOString().slice(0,10);
+        const start=get('start');
+        start.min=dateAt(1);
+        start.max=dateAt(181);
+        const link=document.querySelector('aside a.action'),url=new URL(link.href),q=url.searchParams;
+        if(q.has('from') && (q.get('from')<start.min || q.get('from')>start.max)){
+            for(const k of ['from','to','minNights','maxNights','meals'])q.delete(k);
+            link.href=url.href;
+            link.textContent='Открыть стандартный поиск →';
+            start.value='';
+            get('personal').parentElement.open=true;
+        }
+    }
+    syncDates();
+    window.addEventListener('pageshow',syncDates);
+    document.querySelector('aside a.action').addEventListener('click',syncDates);
     get('kids').onchange=()=>{
         get('ages').innerHTML=Array.from({length:Number(get('kids').value)},(_,i)=>
             '<label>Возраст ребёнка '+(i+1)+' на дату возвращения<input type="number" min="0" max="17" required></label>').join('');
     };
     get('personal').onsubmit=e=>{
         e.preventDefault();
+        syncDates();
+        if(!e.target.reportValidity())return;
         let u=new URL(document.querySelector('aside a.action').href), p=u.searchParams;
         for(let k of ['from','to'])p.set(k,get('start').value);
-        for(let k of ['minNights','maxNights'])p.set(k,get('stay').value);
-        p.set('adults',get('adults').value);
-        let ages=Array.from(document.querySelectorAll('#ages input'),x=>x.value);
+        for(let k of ['minNights','maxNights'])p.set(k,String(get('stay').valueAsNumber));
+        p.set('adults',String(get('adults').valueAsNumber));
+        let ages=Array.from(document.querySelectorAll('#ages input'),x=>String(x.valueAsNumber));
         if(ages.length)p.set('ages',ages.join(','));else p.delete('ages');
         location.assign(u.href);
     };
@@ -234,11 +253,14 @@ def card(k,h,title,o,url):
  if o:
   meal=E(o['meal'] or 'Без фильтра питания в поиске')
   cost=f'''<small>Найдено {day(o["priceDate"])}</small><br><b class="cost">{rub(o["price"])}</b> за двоих<p>Москва · {day(o["departureDate"])}<br>Ночей — {o["nights"]} · {meal}<br>{clean(o['roomType'])}</p><small>Минимум PRICE за {day(o['priceDate'])}. Наличие и сборы уточняются в поиске.</small>'''
+ exact_date=o and in_calendar(o,today)
+ if o and not exact_date:
+  cost+='<p class="note">Дата вылета пока вне календаря поиска. Выберите другую дату для нового расчёта.</p>'
  sections+=chart(o)
  raw=prices.get(k)
  if not o and raw and raw['departureId']==1 and str(raw['countryId']) in countries[h['country']['name']]['tourvisorIds']:
   sections+=archive_panel(raw)
- return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">{"Смотреть туры" if o else "Открыть стандартный поиск"} →</a>{controls(o)}<small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
+ return doc(title,f'''<h1>{E(title)} <span class="stars">{stars}</span></h1><p>{country} · {reg}{rating}</p><div class="gallery">{gallery}</div><div class="grid"><article class="info">{sections}<p>TV {k} · Search3 {h['id']}</p></article><aside>{cost}<a class="action" href="{E(url)}">{"Смотреть туры" if exact_date else "Открыть стандартный поиск"} →</a>{controls(o if exact_date else None)}<small>Окончательная стоимость после выбора рейса и подтверждения тура.</small></aside></div>
  <dialog id="viewer"><img id="photo" alt="Фото отеля"><div class="row"><button id="prev">Назад</button><button id="end">Закрыть</button><button id="next">Далее</button></div></dialog>
  <script>const photos={json.dumps(imgs).replace('<', chr(92)+'u003c')},d=document.querySelector('dialog');let n=0;
  function openPic(i){{n=(i+photos.length)%photos.length;d.querySelector('img').src=photos[n];if(!d.open)d.showModal()}}
@@ -257,10 +279,16 @@ with open(root/'search3.csv','w',encoding='utf-8-sig',newline='') as f:
  w=csv.writer(f,delimiter=';');w.writerow(['TVID','TG','MAX','Название XML','ID Search3','Отель Search3','Страна','Проверка Search3','Статус PRICE','Цена PRICE','Вылет','Дата цены','Дней истории','URL','Живая проверка выдачи'])
  for k,x in tv.items():
   key=str(k);title=name(x);h=items.get(m.get(k),{});o=offers.get(key);raw=prices.get(k,{})
-  valid=h and checks.get(key)=='OK' and urls.get(key)==route(k,o)
+  valid=h and checks.get(key)=='OK'
   if valid:
-   status='ID и название сверены с проверенным реестром';url=urls[key];s=card(k,h,title,o,url);stats['ok']+=1
+   check_route(urls[key],countries[h['country']['name']]['id'],m[k],o,today)
+  if valid:
+   status='ID и название сверены с проверенным реестром'
+   if o and not in_calendar(o,today):status+=' · дата вне календаря, стандартный поиск'
+   elif o and not o['meal']:status+=' · без фильтра питания'
+   url=urls[key];s=card(k,h,title,o,url);stats['ok']+=1
    if o and o['series']:stats['price']+=1;stats['days']+=len(o['series'])
+   if o:stats['outside_window' if not in_calendar(o,today) else 'with_meal' if o['meal'] else 'without_meal']+=1
   else:
    status='Нужна привязка к Search3' if not h else 'Проверить переход';url='';s=held(k,title,raw);stats['hold']+=1
   if 'id="hist"' in s:stats['archive' if archived(raw) else 'history']+=1
