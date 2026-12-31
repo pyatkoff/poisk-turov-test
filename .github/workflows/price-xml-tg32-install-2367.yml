@@ -13,7 +13,7 @@ concurrency:
   queue: max
 jobs:
   install:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '37377e04995b260f972971600362ac17067cb912'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'd607e29d2b02c3234eef7f0974858aec8b60895b'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
@@ -42,7 +42,7 @@ jobs:
           test "$(gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .sha)" = b836a2de7041da157f61dbe7c4a05997b688833d
           gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -e '.body=="PR2365: установлено, выпуск свободен" and .user.id==226193297 and .updated_at=="2026-12-31T01:58:00Z"' >/dev/null
           test "$(gh api repos/pyatkoff/poisk-turov-test/git/ref/heads/ops/price-hook-reviewed-pass-20261117 --jq .object.sha)" = "$GITHUB_SHA"
-          gh api repos/pyatkoff/poisk-turov-test/git/commits/0dbc8990059383a77b216175c95e8d1f0069260c | jq -e '[.parents[].sha]==["0dbc8990059383a77b216175c95e8d1f0069260c","80e9d3d9f8512638a747f38afa90390143f7e75d"] and .tree.sha=="9bb1a9e82bb9ebe7a746a42939f3ee4ea2c8a700"' >/dev/null
+          gh api repos/pyatkoff/poisk-turov-test/git/commits/0dbc8990059383a77b216175c95e8d1f0069260c | jq -e '[.parents[].sha]==["bbeb927006a89994ee5a3fabe2785b959234cfb3","80e9d3d9f8512638a747f38afa90390143f7e75d"] and .tree.sha=="9bb1a9e82bb9ebe7a746a42939f3ee4ea2c8a700"' >/dev/null
           test "$(gh api "repos/$repo/contents/.github/workflows/collect-anytour-tours.yml?ref=0dbc8990059383a77b216175c95e8d1f0069260c" --jq .sha)" = b6c91036a95cfed94b18157ed7fd9106ab1bd795
           test "$(gh api "repos/$repo/contents/.github/workflows/price-native-observer-2115.yml?ref=0dbc8990059383a77b216175c95e8d1f0069260c" --jq .sha)" = 2f864079db192e3ae28a02ac905a8c00c98669e6
           test "$(gh api "repos/$repo/contents/.github/workflows/price-ready-independent.yml?ref=0dbc8990059383a77b216175c95e8d1f0069260c" --jq .sha)" = 3105f41d6c15f2d8b69cd10695452ba609ad05b1
