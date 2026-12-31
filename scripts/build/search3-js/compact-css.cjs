@@ -140,6 +140,8 @@ function compactHomeCSS(code) {
         && legacyPickerSelectors.has(css.generate(selector))) return true;
     // These exact selectors require results or a messenger contact panel.
     // Preserve other :has() arguments and every mixed form selector.
+    if (nodes[0]?.type === 'IdSelector' && nodes[0].name === 'modal-footer'
+        && css.generate(selector) === '#modal-footer button[form="prototype-lead-form"]') return true;
     if (selector.children.first?.name === 'body' || nodes[0]?.type === 'AttributeSelector') {
       const key = css.generate(selector);
       if (key === 'body:has(.compare-tray:not([hidden])) .toast' || key === '[data-messenger-phone-submit][hidden]') return true;

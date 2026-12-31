@@ -252,8 +252,11 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  // The real controller hash still guards the entry script in mixed releases.
  const resultOwner=header(viewPins)+await compact(start);
  start=preserveDepartureDraft(start);
- const app=header(pins)+await compact(start);
- const entry=await require('./result-views.cjs').splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
+ // The full LIVE receiver rejects the home-only form too. Apply the
+ // same picker projection without changing the deferred view's owner.
+ const {withoutPreviewStatus,splitResults}=require('./result-views.cjs');
+ const app=header(pins)+await compact(withoutPreviewStatus(directDestination(start)));
+ const entry=await splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
 module.exports={splitLive,partition,modalForm,preserveDepartureDraft,directDestination};

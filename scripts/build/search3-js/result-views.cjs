@@ -327,22 +327,26 @@ function viewportProjection(code,home=false){
  return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
   owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
 }
-// The two empty LIVE forms can have a validated, editable preview before
-// their controller arrives. Never reset that country to the placeholder or
-// disable the focused picker while prepare() claims the resolved catalogue.
-// A slow read, retry, changed route or submitted preview keeps the busy UI.
-function formHandoff(source){
+function withoutPreviewStatus(source){
  const assert=require('node:assert/strict');
- // The public renderer removes the prototype tools. Skip their status
- // listener and the three boot-time descriptions. The full app retains both.
+ // The public renderer removes the prototype tools, including on the
+ // full LIVE receiver. Preserve the status UI in the prototype itself.
  const listener="window.addEventListener('anytour:data-status',()=>updateFixtureDescription());";
  const init=source.indexOf('async function bootRealData(){');
  const done=source.indexOf("document.addEventListener('click'",init);
  const bootBody=source.slice(init,done);
  assert(init>=0&&done>init&&bootBody.split('updateFixtureDescription();').length===4&&
   source.split(listener).length===2,'review prototype description owner');
- source=(source.slice(0,init)+bootBody.replaceAll('updateFixtureDescription();','void 0;')+source.slice(done))
+ return (source.slice(0,init)+bootBody.replaceAll('updateFixtureDescription();','void 0;')+source.slice(done))
   .replace(listener,'');
+}
+// The two empty LIVE forms can have a validated, editable preview before
+// their controller arrives. Never reset that country to the placeholder or
+// disable the focused picker while prepare() claims the resolved catalogue.
+// A slow read, retry, changed route or submitted preview keeps the busy UI.
+function formHandoff(source){
+ const assert=require('node:assert/strict');
+ source=withoutPreviewStatus(source);
  const start=source.indexOf('function updateSearchUI(deferCompact=false){');
  const end=source.indexOf('function renderCatalogError(',start);
  const boot="$$('[data-action=\"retry-catalog\"]').forEach(button=>button.disabled=true);updateSearchUI();";
@@ -558,4 +562,4 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initialFormWork(initial),true),view,version,moved:[...moved]};
 }
-module.exports={initialFormWork,formHandoff,viewportProjection,splitResults,deferHotelActions,fixedModalState};
+module.exports={initialFormWork,formHandoff,withoutPreviewStatus,viewportProjection,splitResults,deferHotelActions,fixedModalState};

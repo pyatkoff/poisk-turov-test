@@ -206,10 +206,13 @@ async function check(source,expected,pruned){
    assert.equal(code.includes(marker),name!=='home-form-v1',name+' result-only control '+marker);
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
-  if(name==='entry-app-v1'||name==='home-form-v1'){
+  if(name==='public-app-v1')assert.doesNotMatch(code,/#fixture-description|anytour:data-status/);
+  if(name==='public-app-v1'||name==='entry-app-v1'||name==='home-form-v1'){
    assert.equal(code.includes('class="secondary" data-action="retry-countries">Повторить загрузку направлений'),name==='home-form-v1',
     name+' landing destination waiting view');
    assert(code.includes('class="text-button" data-action="retry-countries"')&&code.includes('retry-resorts'),name+' catalog recovery');
+  }
+  if(name==='entry-app-v1'||name==='home-form-v1'){
    for(const helper of ['syncDestinationViewport','rememberUIRoute','hotelCountText','countMatchingHotels','paintGeneratedRoots'])
     assert(!code.includes('function '+helper+'('),name+' callback '+helper);
    assert(code.includes('#budget-error')&&code.includes('#budget-summary')&&code.includes('#meal-result-preview'));

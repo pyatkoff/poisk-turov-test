@@ -182,6 +182,7 @@ const selectors = [
   '#search-form', '.form-picker', '.search-field', '.quick-stars', '.quick-field',
   '.destination-dialog', '.destination-hotel-photo', '.hotel-stars', '#destination-query',
   '.date-footer', '.dates-dialog', '.calendar-month', '.month-day', '.calendar-legend',
+  '#modal-footer button[form="search-form"]', '#modal-footer button:not([form="prototype-lead-form"])',
   '.budget-dialog', '.budget-feedback', '#budget-max', '.meals-dialog', '.meal-option',
   '.guest-age-row', '.guest-age-choice', '.guests-dialog', '.age-grid', '.night-grid',
   '.nights-dialog', '.departure-dialog', '.inline-search-picker', '.drawer-future',
@@ -211,6 +212,7 @@ const resultsAndPreview = [
   '.filter-search #hotel-query', '.filter-budget-error', '.star-options button.active',
   '.price-line.total', '.recovery-empty .empty-actions', '#modal-footer .footer-total',
   '.chosen-flight-pair,.tour-flight-details', '.expired-package-dialog #modal-footer>.secondary',
+  '#modal-footer button[form="prototype-lead-form"]',
   '.prototype-tools>summary', '#recording-status', '.preview-disclosure', '.footer-inner .brand'
 ].map(s => s + '{margin:0}').join('');
 const protectedNote = '/*! @license keep */.filter-panel{--x:red/**/blue}';
@@ -358,6 +360,7 @@ if (process.argv[2]) {
     '#search-form.search-form-next .inline-search-fields:not(:empty) + .inline-search-fields:not(:empty)',
     '.search-form-next .inline-search-picker', '.included{', '.success{', '.meals-dialog .meal-hotel-count',
     '.recovery-choice', '.recovery-count', '.recovery-options',
+    '#modal-footer button[form="prototype-lead-form"]',
     '.quick-chips', '.date-price', '.filter-search', '.prototype-tools',
     '.preview-disclosure>summary::after', '.expired-package-dialog', '.price-breakdown', '.footer-inner']) {
     assert(full.includes(selector) && !served.includes(selector), selector + ' must stay in the full sheet only');
