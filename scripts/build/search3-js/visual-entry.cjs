@@ -476,7 +476,7 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='6bded21063e69aa682c0f369b1b9e581acb9a1c51c71a610cb7f3517ac0f252c'
+ if(hash(entry)!=='b7509355fffe3ee98bee7c8e780978b77858d2db9e200fd0368fb9a018f4708a'
    ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);
@@ -487,9 +487,31 @@ function publicBootstrap(source,entry){
  assert(!result.includes('handoffAssets')&&result.includes('search3ResultHints'));
  return result;
 }
+// In-place search never navigates away on early submit. Only specialize
+// the reviewed live pair and a config that sets formOnly on home/standalone.
+// Keep the URL mapper, history guards, analytics wait and lifecycle intact.
+async function directBootstrap(source,owner,config){
+ if(!source||config?.source_sha256!=='28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284')return;
+ const begin=source.indexOf(' const hints=script'),end=source.indexOf(' function reject(',begin);
+ assert(begin>0&&end>begin,'home hints boundary changed');
+ const input=(source.slice(0,begin)+source.slice(end))
+  .replace('const home=cfg.search3FormOnly===true;','const home=false;');
+ const {code}=await terser.minify(input,{
+  compress:{defaults:false,dead_code:true,unused:true,reduce_vars:true,evaluate:true,conditionals:true,
+   join_vars:true,if_return:true,side_effects:true,passes:4},
+  mangle:{properties:false},keep_fnames:retainedNames(owner.private_function_bindings),keep_classnames:true
+ });
+ parsed(code);
+ for(const name of ['search3ResultHints','location.assign','Открываем поиск','Повторить переход'])
+  assert(!code.includes(name),'unexpected home navigation: '+name);
+ for(const name of ['search3Covers','Ищем туры','takeRun','fromLegacy','navigating','AnyTourPublicAnalyticsV1'])
+  assert(code.includes(name),'missing in-page bootstrap: '+name);
+ const proof=hash(owner.sha256+' '+config.sha256+'\n'+code);
+ return '/* Search3 entrybootstrap '+proof+' */\n'+code;
+}
 async function build(root,{publicLive=false}={}){
  root=path.resolve(root);verifyLeadRuntime(root);const graphs=inventory(root),files=[];
- let home,dataSource,leadSource,appSource;
+ let home,dataSource,leadSource,appSource,liveBootstrap;
  for(const src of new Set(Object.values(graphs).flat())){
   const relative=path.posix.normalize(path.posix.join('visual-search',src));
   const input=path.resolve(root,relative);assert(input.startsWith(root+path.sep),'source stays inside payload');
@@ -499,6 +521,7 @@ async function build(root,{publicLive=false}={}){
    :relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
   const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=(grouped.has(relative)||source!==selected)?groupBlockConstants(compiled.code):compiled.code,target=relative;
   const output=path.join(root,target);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,code);
+  if(bootstrap&&selected!==source)liveBootstrap=selected;
   if(relative==='visual-search/public-config-v1.js'){
    assert(source.includes('const config=Object.freeze({')&&source.includes('root.V2_CONFIG=config;')
      &&source.includes('andromedaApi:null,andromedaQuoteApi:null,')
@@ -603,6 +626,9 @@ async function build(root,{publicLive=false}={}){
   publicCalendarReceipt=publicPair('public-calendar-receipt-v1.js','calendarreceipt',calendar,receipt);
  }
  const liveApp=writeView('public-app-v1.js',app);
+ const bootstrapOwner=files.find(f=>f.target==='visual-search/public-bootstrap-v1.js');
+ const direct=await directBootstrap(liveBootstrap,bootstrapOwner,files.find(f=>f.target==='visual-search/public-config-v1.js'));
+ const entryBootstrap=direct&&writeView('entry-bootstrap-v1.js',direct,bootstrapOwner);
  const entryApp=writeView('entry-app-v1.js',entry.app);
  const resultView=writeView('result-view-v4.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
@@ -655,7 +681,7 @@ async function build(root,{publicLive=false}={}){
   critical+boundary+sheets.base+waiting);
  const cssTotals={initial:cssFiles.reduce((s,f)=>Object.fromEntries(Object.keys(s).map(k=>[k,s[k]+f[k]])),{raw:0,served:0,gzip_before:0,gzip_after:0})};
  const css={schema:1,tool:'css-tree@'+cssTree.version,policy:'exact-AST printing; styles.css also removes overridden declarations with identical selectors or verified #search-form descendants at equal importance when the later media scope is identical or unconditional; empty media blocks removed; retained tokens and order unchanged',graphs:cssGraphs,totals:cssTotals,files:cssFiles};
- const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt};
+ const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt,entryBootstrap};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
 module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap};

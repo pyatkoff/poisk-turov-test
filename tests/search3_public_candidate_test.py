@@ -244,6 +244,26 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertIn("search3HandoffPrefetch", (self.review / "site" / bootstrap).read_text())
         self.assertNotIn("search3HandoffPrefetch", (site / bootstrap).read_text())
         self.assertIn("search3ResultHints", (site / bootstrap).read_text())
+        direct = "visual-search/entry-bootstrap-v1.js"
+        descriptor = json.loads((self.live / "compiler-output.json").read_text())["entryBootstrap"]
+        self.assertEqual(descriptor["source"], bootstrap)
+        self.assertEqual(descriptor["target"], direct)
+        self.assertEqual(descriptor["sha256"], self.tool.file_metadata(site / direct)["sha256"])
+        self.assertEqual((self.live / "overlay" / direct).read_bytes(), (site / direct).read_bytes())
+        self.assertFalse((self.review / "site" / direct).exists())
+        prefix, body = (site / direct).read_bytes().split(b"\n", 1)
+        pins = " ".join(self.tool.file_metadata(site / name)["sha256"]
+                        for name in (bootstrap, "visual-search/public-config-v1.js"))
+        proof = hashlib.sha256((pins + "\n").encode() + body).hexdigest()
+        self.assertEqual(prefix, f"/* Search3 entrybootstrap {proof} */".encode())
+        self.assertNotIn(b"search3ResultHints", body)
+        self.assertNotIn(b"location.assign", body)
+        self.assertIn(b"search3Covers", body)
+        self.assertIn(b"takeRun", body)
+        self.assertIn(b"fromLegacy", body)
+        shared = next(row for row in json.loads((self.live / "compiler-output.json").read_text())["files"]
+                      if row["target"] == bootstrap)
+        self.assertLess(descriptor["gzip"], shared["gzip_after"] * 0.9)
         self.assertTrue((overlay / "result-styles-v2.js").is_file())
         self.assertFalse((overlay / "result-styles-v1.js").exists())
         for stem in ("tour", "result"):

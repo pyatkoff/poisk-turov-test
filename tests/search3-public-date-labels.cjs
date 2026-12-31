@@ -92,6 +92,12 @@ async function preview(bootstrap,home,from,to,valid=true){
 (async()=>{
  for(const dir of [source,...process.argv.slice(2)]){
   const bootstrap=new vm.Script(read(dir,'public-bootstrap-v1.js'),{filename:'public-bootstrap-v1.js'});
+  const direct=path.resolve(dir,'visual-search/entry-bootstrap-v1.js');
+  if(fs.existsSync(direct)){
+   const selected=new vm.Script(fs.readFileSync(direct,'utf8'),{filename:direct});
+   await preview(selected,false,'2026-12-28','2027-01-03');
+   await preview(selected,false,'2026-02-23','2026-02-29',false);
+  }
   await preview(bootstrap,true,'2024-02-23','2024-02-29');
   await preview(bootstrap,false,'2026-05-01','2026-05-01');
   await preview(bootstrap,true,'2026-09-28','2026-10-03');

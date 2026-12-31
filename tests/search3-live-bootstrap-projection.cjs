@@ -40,3 +40,40 @@ for(const code of [input,live,...process.argv.slice(2).map(dir=>{
  if(code!==input)assert.deepEqual(check(code,{},{search3HandoffPrefetch:urls.join(' ')}),[]);
 }
 console.log('PASS public bootstrap build gates, trusted click, saveData, 3G and invalid hints');
+
+// The empty search can acquire a query between the initial read and a
+// retry. Verify URL validation happens before any new catalog read.
+async function validateDirect(dir){
+ const manifest=JSON.parse(read(dir,'asset-size.json'));
+ assert(manifest.entryBootstrap);
+ const direct=read(dir,'entry-bootstrap-v1.js');
+ const window={location:{pathname:'/poisk-turov/',search:'',hash:''},V2_CONFIG:{search3PublicEntry:'live'},
+  AnyTourPublicConfigV1:{valid:true,entry:'search'}};
+ const ctx=vm.createContext({window,URLSearchParams});
+ vm.runInContext(read(dir,'public-url-v1.js'),ctx);
+ vm.runInContext(direct,ctx);
+ const api=window.AnyTourPublicBootstrapV1;
+ assert(Object.isFrozen(api));
+ assert.equal(api.navigating,false);
+ assert.equal(api.started,false);
+ assert.equal(api.takeRun(),null);
+ const calls=[];
+ const data={text:row=>row.name,init(origin,options){
+  calls.push([origin,options.departureId]);
+  return {origin,departures:[{name:'Москва',id:1}],countries:[{id:4,tourvisorIds:[17]}]};
+ }};
+ for(const [query,reason] of [['from=1&scenario=live','mixed_namespace'],['unknown=1','unknown_parameters']]){
+  await assert.rejects(api.prepare(data,{query}),error=>error.publicSearchURL&&error.reason===reason&&error.fallback.endsWith('?'+query));
+ }
+ assert.deepEqual(calls,[]);
+ const old=await api.prepare(data,{query:'from=1&country=17'});
+ assert.equal(old.namespace,'legacy');
+ assert.equal(new URLSearchParams(old.query).get('country'),'4');
+ assert.equal(old.rewrite,true);
+ const query='origin=Kazan&country=4&searched=1';
+ const next=await api.prepare(data,{query});
+ assert.equal(next.query,query);
+ assert.equal(next.autoSearch,true);
+ assert.deepEqual(calls,[['Москва','1'],['Kazan',undefined]]);
+}
+Promise.all(process.argv.slice(2).map(validateDirect)).catch(e=>{console.error(e);process.exitCode=1;});

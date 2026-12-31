@@ -511,6 +511,15 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
             $hashes[] = v2_visual_asset_digest($path, $versions);
         }
     }
+    if ($scope === 'entrybootstrap') {
+        // Pin the two owners and the whole body. A truncated deployment
+        // can preserve a valid header while losing the early submit code.
+        $bytes = v2_visual_sheet($file, $versions, 20000)[0] ?? '';
+        $end = strpos($bytes, "\n");
+        if ($end === false) return false;
+        $digest = hash('sha256', implode(' ', $hashes) . "\n" . substr($bytes, $end + 1));
+        return substr($bytes, 0, $end) === '/* Search3 entrybootstrap ' . $digest . ' */';
+    }
     $proof = '/* Search3 ' . $scope . ' ' . implode(' ', $hashes) . ' */' . "\n";
     if ($joined) {
         // A partial copy can still have a complete header. Check the body
@@ -970,6 +979,11 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
         }
     }
+    // A header link opens a blank search, unlike a form submission. Both
+    // can reuse the shared bootstrap from home. The referrer is only a
+    // cache hint and never authorizes catalog reads or search parameters.
+    $homeReferrer = ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
+        && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
     if ($emptyEntry && $cleanRoute === '/poisk-turov/') {
         $html = v2_visual_search_first_paint($html, $versions);
         if ($standalone) {
@@ -989,6 +1003,13 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
                 $url = v2_visual_search_public_asset_url($owner, $config, $versions);
                 $html = v2_visual_search_replace($html, '<script src="' . $url . '" defer></script>', '');
+            }
+            // Only the in-page form can discard home navigation. Keep the
+            // shared, cacheable bootstrap on both sides of a home handoff.
+            if (!$homeReferrer && v2_visual_variant('public-bootstrap-v1.js', 'entry-bootstrap-v1.js', ['public-config-v1.js'], 'entrybootstrap', $versions)) {
+                $shared = v2_visual_search_public_asset_url('./public-bootstrap-v1.js', $config, $versions);
+                $direct = v2_visual_search_public_asset_url('./entry-bootstrap-v1.js', $config, $versions);
+                $html = v2_visual_search_replace($html, 'src="' . $shared . '"', 'src="' . $direct . '"');
             }
             $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions);
             $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config, $versions);
@@ -1020,8 +1041,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         && ($config['publicBase'] ?? null) === '/poisk-turov/') {
         // Reuse the landing font across the document change. Only uncached
         // result pages vary by this hint. Keep cold deep links on one Latin face.
-        $fromHome = ($receive ?? false) && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
-            && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
+        $fromHome = ($receive ?? false) && $homeReferrer;
         // The landing page already requested the site PNG, versioned by its
         // source SVG. Keep the standalone icon on mixed or partial installs.
         if ($fromHome && function_exists('v2_render_site_favicon')) {

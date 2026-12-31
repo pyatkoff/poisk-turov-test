@@ -312,6 +312,41 @@ class HomePaintTest(unittest.TestCase):
         expected = [url(entry) if script == url(full) else script
                     for script in public.Page(original).scripts if script not in (url(panel), url(flight))]
         self.assertEqual(public.Page(ready).scripts, expected)
+
+        # The smaller loader is an optional replacement in exactly one slot.
+        # Its proof must cover both owners AND the body after the header.
+        shared = visual / "public-bootstrap-v1.js"
+        direct = visual / "entry-bootstrap-v1.js"
+        body = b"/* direct bootstrap */"
+        pins = (digest(shared) + " " + digest(config) + "\n").encode()
+        proof = hashlib.sha256(pins + body).hexdigest()
+        header = f"/* Search3 entrybootstrap {proof} */\n".encode()
+        direct.write_bytes(header + body)
+        self.assertEqual(search(), ready.replace(url(shared), url(direct)))
+        self.assertIn(url(direct), search())
+        for site, ref, loader in (("same-origin", "https://anytoour.ru/?utm_campaign=1", shared),
+                                  ("cross-site", "https://anytoour.ru/", direct),
+                                  ("same-origin", "https://anytoour.ru/hotels/", direct)):
+            headers = f"$_SERVER['HTTP_SEC_FETCH_SITE']='{site}';$_SERVER['HTTP_REFERER']='{ref}';"
+            with patch.object(public, "BOOT", headers + public.BOOT):
+                self.assertIn(url(loader), search())
+        for query in ("searched=1", "country=4", "utm_campaign=test"):
+            self.assertIn(url(shared), search(query))
+            self.assertNotIn(direct.name, search(query))
+        self.assertIn(url(shared), self.home())
+        self.assertNotIn(direct.name, self.home())
+        for damaged in (header, header + body[:-1], header + body + b" ", header + b"x" * len(body)):
+            direct.write_bytes(damaged)
+            self.assertEqual(search(), ready)
+        direct.write_bytes(header + body)
+        for owner in (shared, config, results):
+            prior = owner.read_bytes()
+            owner.write_bytes(prior + b" ")
+            self.assertIn(url(shared), search())
+            self.assertNotIn(direct.name, search())
+            owner.write_bytes(prior)
+        direct.unlink()
+        self.assertEqual(search(), ready)
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
         self.assertNotIn("flight-picker-v18.js", ready)
