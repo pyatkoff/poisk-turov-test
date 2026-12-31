@@ -10,8 +10,8 @@ import price_ready_relay as relay
 HOME=Path('/var/www/anytoour/data/hotel-price-monitor')
 HOOK=Path(relay.HOOK)
 # exact approved source after paired release; installer updates both pins together
-BUNDLE='7107fee84c004178dad2d716c614a59fae5011fe1bb3100bc5f622fd94994b4d'
-RELAY_SHA='2d8c07cadce4f42820f9f6770a3a6f9108880571c1cf15b63a72e7c80dfabc50'
+BUNDLE='e5a28baa8276ecad9da44bd8c0e1c2b6f41748cacb9889c91cf8721c6265db2f'
+RELAY_SHA='66d8c55a1326c7681bace99413c655b97362792cd7a8722ac9c32e92291e2394'
 
 def sha_file(path, limit):
     s=path.lstat();require(stat.S_ISREG(s.st_mode) and not path.is_symlink() and path.resolve()==path and s.st_size<=limit,'NATIVE_FILE_IDENTITY')
@@ -118,10 +118,19 @@ def summarize_result(result):
         'xml_exact':count_result(xml.get('confirmed')),'telegram_existing':count_result(tg.get('existing')),
         'telegram_same_terms':count_result(tg.get('unchanged_terms')),'telegram_new_pending':pending,
         'additional_registered':count_result(ads.get('registered'))}
+    # Report only fixed categories. Never forward provider strings or IDs.
+    issues=result.get('ready_issues')
+    allowed=('scan','source','blocked','xml','primary','additional','verification')
+    if not isinstance(issues,list) or len(issues)>len(allowed) or any(x not in allowed for x in issues):
+        issues=None
+    evidence={'ready_issues':issues}
+    for key in ('ready_primary_pending','ready_additional_pending','ready_active_held','no_fresh_observation_pairs'):
+        value=result.get(key)
+        evidence[key]=value if type(value) is int and value>=0 else None
     return {'state':'published' if all(x is not None for x in counts.values()) else 'published_report_incomplete',
         'receipt':receipt['receipt_sha256'],'generation':receipt['generation'],'scanned_pairs':result.get('scanned_pairs'),
         'offered':result.get('plan_offers'),'held':result.get('held_pairs'),'unread':result.get('plan_unread'),
-        'result_status':result.get('result_status'),'record_marks_sha256':receipt.get('record_marks_sha256'),**counts,
+        'result_status':result.get('result_status'),'record_marks_sha256':receipt.get('record_marks_sha256'),**counts,**evidence,
         'supplier_calls':0,'new_posts':0,'max_post_writes':0,'site_writes':0}
 
 
