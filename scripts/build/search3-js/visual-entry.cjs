@@ -387,6 +387,30 @@ function homeSheet(code){
  cssTree.parse(output,{onParseError(e){throw e}});
  return compactHomeCSS(output);
 }
+// Specialize only the audited post-partition closure. It includes the
+// adapter version (hash of the deferred factory, arguments and methods).
+// Unknown owners keep the original compiler, including all diagnostics.
+function inactiveAndromeda({initial,bind}){
+ if(hash(initial)!=='943120c292dc91ea2a03eace3eefca231cb365e21651aa2a34d3fb5416f36380')return initial;
+ assert(initial.includes('async function enrichAndromeda(run,p){\n    const url=null;\n    if(!url||!current(run))'));
+ assert(initial.includes('const base=andromedaQuoteRequest(o);\n    const url=null;\n    if(!base||!url)throw'));
+ assert.deepEqual(bind.match(/safeQuoteFailureReason\([^)]*\)/g),["safeQuoteFailureReason('anex',payload?.data?.reason)"]);
+ // A skipped search cannot populate continuation pages. Keep the skipped
+ // status and every settlement await, including the empty continuation.
+ return initial
+  .replace('andromedaCan=andromedaContinuationAvailable(run)','andromedaCan=false')
+  .replaceAll('run.andromedaCanContinue=andromedaContinuationAvailable(run);','run.andromedaCanContinue=false;')
+  .replaceAll('run.andromedaCanContinue||anexContinuationAvailable(run)','anexContinuationAvailable(run)')
+  // Both remaining calls prepare the base offer with one argument. Retain
+  // reads, validation and cloning even for malformed or expired offers.
+  .replace('function andromedaQuoteRequest(o,flightSelection=null){','function andromedaQuoteRequest(o){const flightSelection=null;')
+  .replace('const andromedaQuoteChoices=new Map(),andromedaQuoteAttempts=new Map();','')
+  .replace('andromedaQuoteChoices.clear();andromedaQuoteAttempts.clear();','')
+  .replace('return !!prepared&&andromedaQuoteAttempts.has(prepared.key);','return false;')
+  // Only the unreachable quote transport consulted the Andromeda codes.
+  // The selected factory still uses the original ANEX allowlist.
+  .replace("]:provider==='andromeda'?[","]:false?[");
+}
 // Public config fixes both Andromeda URLs to null. Only this derivative is
 // tied to that config and the complete adapter. Keep the original API and
 // its skipped-source and expired-quote paths, including their async behavior.
@@ -402,7 +426,7 @@ async function publicData(code,hashes,privateNames=[]){
  const input=code.replace(continuation,'').replace(resume,'').replace(search,'null').replace(quote,'null');
  assert(!/\b(?:andromedaUrl|andromedaApi|andromedaQuoteApi)\b/.test(input),'unaccounted public endpoint');
  const split=await require('./selected-data.cjs').splitSelectedData(input,hash);
- const result=await terser.minify(split.initial,{
+ const compileData=source=>terser.minify(source,{
   compress:{defaults:false,dead_code:true,unused:true,join_vars:true,if_return:true,evaluate:true,conditionals:true,booleans:true,passes:4,
    reduce_vars:true,reduce_funcs:true,collapse_vars:true,side_effects:true,keep_fnames:true,keep_fargs:true,pure_getters:false},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:retainedNames(privateNames),keep_classnames:true,
@@ -415,8 +439,16 @@ async function publicData(code,hashes,privateNames=[]){
   assert.equal(assignment.right.callee.property.name,'freeze');
   return assignment.right.arguments[0].properties.map(p=>[p.key.name,p.kind]);
  }
- assert.deepEqual(api(result.code),api(code),'public data export changed');
- return {code:'/* Search3 selecteddata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n',split};
+ const emit=async source=>{
+  const result=await compileData(source);
+  assert.deepEqual(api(result.code),api(code),'public data export changed');
+  return '/* Search3 selecteddata '+hashes.join(' ')+' */\n'+groupBlockConstants(result.code)+'\n';
+ };
+ // Keep the deferred identity computed from the same unprojected owner.
+ // The served data and both controller headers always use actual bytes.
+ const original=await emit(split.initial),projected=inactiveAndromeda(split);
+ if(projected===split.initial)return {code:original,split};
+ return {code:await emit(projected),split:{...split,viewOwner:hash(original)}};
 }
 
 const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-url-v1.js','visual-search/public-analytics-v1.js',
@@ -517,7 +549,8 @@ async function build(root,{publicLive=false}={}){
   appSource,parents,retainedNames(appOwner.private_function_bindings),groupBlockConstants,units,
   fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8'),
   fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter,
-  retainedNames(appOwner.private_function_bindings.concat(formCallbacks)));
+  retainedNames(appOwner.private_function_bindings.concat(formCallbacks)),
+  adapter.viewOwner?parents.map((pin,i)=>i===3?adapter.viewOwner:pin):parents);
  liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
  function writeView(name,code){
   const target='visual-search/'+name;

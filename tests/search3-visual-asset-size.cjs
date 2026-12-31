@@ -118,6 +118,21 @@ async function disabledSourceAPI(file){
   assert.equal(adapter.hasAndromedaQuoteAttempt(offer),false);
   await assert.rejects(adapter.verifyAndromeda(offer),e=>e.code==='offer_expired'&&e.retryable===false);
  }
+ // A valid base offer still gets validated and cloned. With no endpoint
+ // there is no quote attempt and even a supplied flight pair stays unread.
+ const generation=adapter.stop(),ref='offer_'+'b'.repeat(64),observed=[];
+ const raw={selectionEnabled:false,quoteRequired:true,offerRef:ref,andromedaLocalHotelId:1,
+  offer_context:{provider:'andromeda',search_ref:'c'.repeat(64),generation,page:1,offer_ref:ref},
+  andromedaSearchParams:{get country(){observed.push('clone');return 4;}},
+  get listing_price_ref(){observed.push('listing');return '';}};
+ const disabled={provider:'andromeda',raw};
+ assert.equal(adapter.hasAndromedaQuoteAttempt(disabled),false);
+ const flightPair={get provider(){throw Error('disabled flight pair inspected');}};
+ await assert.rejects(adapter.verifyAndromeda(disabled,flightPair),e=>e.code==='offer_expired'&&e.retryable===false);
+ assert.deepEqual(observed,['clone','listing','clone','listing']);
+ const invalid={get raw(){throw Error('base offer read');}};
+ assert.throws(()=>adapter.hasAndromedaQuoteAttempt(invalid),/base offer read/);
+ await assert.rejects(adapter.verifyAndromeda(invalid),/base offer read/);
  return {api,continued:await adapter.continueSearch(),stopped:adapter.stop()};
 }
 (async()=>{
@@ -206,6 +221,11 @@ async function disabledSourceAPI(file){
  assert(contents.toString().startsWith('/* Search3 selecteddata '+pins+' */\n'));
  assert(liveData.gzip<manifest.files.find(f=>f.target===fullData).gzip_after*.9);
  assert.deepEqual(await disabledSourceAPI(liveData.target),await disabledSourceAPI(fullData));
+ assert(contents.includes('QUOTE_TRANSPORT_UNCONFIRMED'),'retain ANEX diagnostics');
+ for(const marker of ['andromedaBranches','QUOTE_CHECKPOINT_CHANGED','quote_select_flights']){
+  assert(fs.readFileSync(path.join(root,fullData)).includes(marker)&&!contents.includes(marker),
+   marker+' must only be removed on the disabled public transport');
+ }
  // Keep the literal tagged template in this test source despite outer quoting.
  const original=probe.replaceAll('\\`','`').replaceAll('\\${','${');const output=await compile(original);
  function run(code){const context={};vm.runInNewContext(code,context);return JSON.parse(JSON.stringify({result:context.result,publicValue:context.publicValue}));}

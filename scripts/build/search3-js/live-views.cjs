@@ -214,9 +214,9 @@ function directDestination(source){
  assert(!code.includes('homeDestinationWaitingForCatalogue'),'review destination waiting callers');
  return code;
 }
-async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter,entryNames=privateNames){
+async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter,entryNames=privateNames,viewPins=pins){
  const {core,bind,args,moved}=await partition(modalForm(source));
- const version=hash(JSON.stringify([pins,bind,args,actions]));
+ const version=hash(JSON.stringify([viewPins,bind,args,actions]));
  const compact=async (code,form=false)=>{
   if(form)code=directDestination(code);
   const result=await terser.minify(code.replaceAll("window.V2_CONFIG?.search3ContactMode==='messenger-only'","true"),{
@@ -247,12 +247,12 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  start=require('./room-warm.cjs').addRoomWarmup(start,replaceOnce);
  const guard='const homeFormOnly=window.AnyTourPublicConfigV1?.valid===true&&window.V2_CONFIG?.search3FormOnly===true;';
  start=replaceOnce(start,guard,"if(!window.AnyTourPublicConfigV1?.valid||window.V2_CONFIG?.search3PublicEntry!=='live'||window.V2_CONFIG.search3ContactMode!=='messenger-only'||window.V2_CONFIG.search3FormOnly||data.live!==true||data.preview!==false||data.scenario!=='live')throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;");
- const header='/* Search3 liveapp '+[...pins,hash(view)].join(' ')+' */\n';
+ const header=owners=>'/* Search3 liveapp '+[...owners,hash(view)].join(' ')+' */\n';
  // Keep the result ABI tied to the controller before this edit-only projection.
  // The real controller hash still guards the entry script in mixed releases.
- const resultOwner=header+await compact(start);
+ const resultOwner=header(viewPins)+await compact(start);
  start=preserveDepartureDraft(start);
- const app=header+await compact(start);
+ const app=header(pins)+await compact(start);
  const entry=await require('./result-views.cjs').splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }

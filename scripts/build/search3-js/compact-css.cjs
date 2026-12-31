@@ -293,6 +293,19 @@ function compactFormDeclarations(code) {
   // A later rule matching the same selector under the form id also beats
   // the bare selector. Keep the scope closed to the audited template names.
   const formControl = /^\.(?:search-(?:field|primary|secondary|actions|submit|edit-note)|field-(?:label|control)|quick-(?:stars|field|category))(?: button| strong| legend)?$/;
+  // The five picker buttons share one id-scoped border on every screen.
+  // It wins even against :nth-child, :hover and mobile divider overrides.
+  // Only fold these exact template relationships on the reviewed form.
+  function buttonOwner(selector) {
+    if (!buttonForm) return null;
+    if (selector === '.search-box') return '#search-form.search-box';
+    if (selector === '.search-actions .search-submit') return '#search-form .search-submit';
+    if (selector === '.field-button:hover') return '#search-form .search-field';
+    if (selector === '.quick-field:hover') return '#search-form .quick-field';
+    if (selector.split(',').every(s => /^\.search-field:(?:last-child|nth-child\([1-5]\))$/.test(s)))
+      return '#search-form .search-field';
+    return null;
+  }
   const copies = new Set();
   function simpleList(names) {
     // One unsupported selector can invalidate the whole list. Allow
@@ -335,7 +348,7 @@ function compactFormDeclarations(code) {
           && (selector === ':root' || members.length > 1 && simpleList(members))) {
         for (const name of members) for (const d of declarations) copies.add(copyKey(name, d));
       }
-      const owner = formControl.test(selector) ? '#search-form ' + selector : null;
+      const owner = formControl.test(selector) ? '#search-form ' + selector : buttonOwner(selector);
       const kept = declarations.reverse().filter(d => {
         const key = JSON.stringify([media, selector, d.property, d.important]);
         // With identical tokens, even a fallback has identical support at
@@ -351,6 +364,14 @@ function compactFormDeclarations(code) {
         }
         if (media.length && covered([], selector)) return false;
         if (owner && (covered(media, owner) || media.length && covered([], owner))) return false;
+        // A shorthand resets all of these physical sides. Never infer
+        // coverage in the opposite direction, across priorities or from
+        // a shorthand whose value was not proven stable.
+        if (buttonForm && owner) {
+          const shorthand = /^(border)-(?:right|bottom|color)$|^(margin)-(?:left|top|bottom)$/.exec(d.property);
+          if (shorthand && [media, []].some(scope => seen.has(
+            JSON.stringify([scope, owner, shorthand[1] || shorthand[2], d.important])))) return false;
+        }
         if (!d.property.startsWith('--')) repeated.add(exact);
         if (stable(d.property, text(d.value))) seen.add(key);
         return true;
