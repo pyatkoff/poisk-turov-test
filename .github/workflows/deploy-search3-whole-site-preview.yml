@@ -19,6 +19,10 @@ on:
         description: Exact retained whole-site artifact ID
         required: true
         type: string
+      preflight_only:
+        description: Verify the retained artifact without publishing the preview
+        type: boolean
+        default: false
   issue_comment:
     types: [created]
   pull_request:
@@ -48,13 +52,44 @@ jobs:
           python3 -m py_compile scripts/deploy/search3_preview_publish.py scripts/deploy/search3_preview_remote.py scripts/deploy/search3_lead_route_repair.py
           python3 tests/search3_preview_publish_test.py -v
 
+  verify-preview-artifact:
+    if: >-
+      github.repository == 'pyatkoff/poisk-turov-test' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'pyatkoff' &&
+      github.triggering_actor == 'pyatkoff' &&
+      github.event_name == 'workflow_dispatch' && inputs.preflight_only && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - name: Trusted main control code only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the retained artifact without production access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy/search3_preview_publish.py --preflight
+      - name: Retain the checked artifact receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: search3-site-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/search3-preview-publish/evidence.json
+          if-no-files-found: error
+          retention-days: 30
+
   publish-preview:
     if: >-
       github.repository == 'pyatkoff/poisk-turov-test' &&
       github.ref == 'refs/heads/main' &&
       github.actor == 'pyatkoff' &&
       github.triggering_actor == 'pyatkoff' &&
-      (github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'workflow_dispatch' && !inputs.preflight_only) ||
       (github.event_name == 'issue_comment' && github.event.issue.number == 5367 &&
       !github.event.issue.pull_request && github.event.comment.user.id == 226193297 &&
       github.event.comment.author_association == 'OWNER' &&
