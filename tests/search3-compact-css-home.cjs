@@ -303,6 +303,25 @@ if (process.argv[2]) {
   const markup = fs.readFileSync(path.resolve(__dirname, '../v2/visual-search/index.html'), 'utf8');
   assert.equal(markup.split('class="quick-stars"').length, 2);
   assert.match(markup, /<form id="search-form"[^>]*>(?:(?!<\/form>)[^])*?class="quick-stars"/);
+  const template = markup.match(/<form id="search-form" class="search-box">([^]*?)<\/form>/)[1];
+  assert.equal((template.match(/class="search-field field-button\b/g) || []).length, 5);
+  assert.match(template, /class="search-actions"><button type="submit" class="primary search-submit"/);
+  for (const name of ['search-box', 'search-field', 'field-button', 'quick-field', 'search-submit'])
+    assert(!markup.replace(/<form id="search-form"[^]*?<\/form>/, '').includes(name));
+  const divider = '.search-field:nth-child(4){border-right:1px solid var(--line)}';
+  assert(full.includes(divider) && !served.includes(divider));
+  assert(served.includes('#search-form .search-field:hover{border-color:var(--brand);background:#f0f4ff}'));
+  assert(served.includes('#search-form .search-submit{min-width:220px;min-height:48px;margin:0;font-size:1rem}'));
+  const stamp = tag(full);
+  const outline = '#search-form .search-field{border:1px solid #dbe2ef}';
+  assert.equal(compactFormDeclarations(stamp + narrow(divider) + outline), stamp + outline);
+  for (const pair of [
+    divider + narrow(outline), divider + outline.replace('1px solid #dbe2ef', 'var(--border)'),
+    divider.replace(')}', ')!important}') + outline, divider.replace('(4)', '(6)') + outline,
+    divider.replace('{', ',.other{') + outline, divider.replace('border-right:', 'border-top:') + outline,
+    '.search-actions .search-submit{padding:10px}' + '#search-form .search-submit{margin:0}'
+  ]) assert.equal(compactFormDeclarations(stamp + pair), stamp + pair);
+  assert.equal(compactFormDeclarations(tag('other') + divider + outline), tag('other') + divider + outline);
   assert.equal(compactHomeCSS(served), served, 'the final variant must already be compact');
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');
   const controls = fs.readFileSync(path.join(visual, 'home-mobile-v1.css'), 'utf8');

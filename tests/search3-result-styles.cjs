@@ -83,6 +83,9 @@ const words=dictionary(code);
 assert(words.length>512&&words.length<=768);
 assert(words.some(w=>/^\.[a-z-]+$/.test(w)));
 assert(words.some(w=>/^font-size:\d+px$/.test(w)));
+assert(words.some(w=>/^\d+px$/.test(w)), 'common dimensions share a token');
+assert(words.some(w=>/^[a-z-]+:var\(--[a-z-]+\)$/.test(w)), 'keep complete variable references');
+assert(!words.some(w=>/^[.#][a-z-]+:/.test(w)), 'reuse selectors without their pseudo-classes');
 // With almost entirely distinct values, the previous word representation
 // saves more. Grouping must not displace it or alter the recovered sheet.
 const unique=Array.from({length:300},(_,i)=>

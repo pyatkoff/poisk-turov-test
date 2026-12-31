@@ -52,7 +52,9 @@ function unpack(parts,words){
 function packedParts(parts,grouped=false){
  // Literal runs only, not a CSS parser. Keep repeated class names and
  // property/value pairs together when that beats the word dictionary.
- const tokens=grouped?/[.#]?[a-zA-Z-]{3,}(?::[a-zA-Z0-9.%(-]+)?/g:/[a-zA-Z-]{3,}/g;
+ // A selector prefix must stay reusable across pseudo-classes. Allow
+ // complete parenthesized values and repeated dimensions in literal gaps.
+ const tokens=grouped?/[.#][a-zA-Z-]{3,}|[a-zA-Z-]{3,}(?::[a-zA-Z0-9.%()-]+)?|\d{1,4}(?:px|rem)/g:/[a-zA-Z-]{3,}/g;
  const counts=new Map();
  for(const part of parts){
   if(typeof part!=='string')continue;
