@@ -472,6 +472,21 @@ function publicLocalProvider(source){
  assert(0<start&&start<api&&api<listener&&listener<end,'LOCAL preview block boundaries changed');
  return source.slice(0,start)+source.slice(api,listener)+source.slice(end);
 }
+// Only the family review page emits data-search3-handoff-prefetch.
+// Keep the live interaction hints, including saveData and the trusted-click
+// guard. Unknown templates and bootstrap revisions retain both paths.
+function publicBootstrap(source,entry){
+ if(hash(entry)!=='6bded21063e69aa682c0f369b1b9e581acb9a1c51c71a610cb7f3517ac0f252c'
+   ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
+ const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
+ const end=source.indexOf('\n }\n function reject(',begin);
+ assert(begin>0&&end>begin,'review handoff prefetch boundary changed');
+ const result=(source.slice(0,begin)+source.slice(end))
+  .replace(',handoffAssets=script?.dataset?.search3HandoffPrefetch','')
+  .replace('(handoffAssets||hints)','hints').replace('(hints||handoffAssets)','hints');
+ assert(!result.includes('handoffAssets')&&result.includes('search3ResultHints'));
+ return result;
+}
 async function build(root,{publicLive=false}={}){
  root=path.resolve(root);verifyLeadRuntime(root);const graphs=inventory(root),files=[];
  let home,dataSource,leadSource,appSource;
@@ -479,7 +494,9 @@ async function build(root,{publicLive=false}={}){
   const relative=path.posix.normalize(path.posix.join('visual-search',src));
   const input=path.resolve(root,relative);assert(input.startsWith(root+path.sep),'source stays inside payload');
   const source=fs.readFileSync(input,'utf8'),privateFunctions=privateBindingAssets.has(relative),preserveFunctions=observedBindings[relative]||[];
-  const selected=publicLive&&relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
+  const bootstrap=relative==='visual-search/public-bootstrap-v1.js';
+  const selected=!publicLive?source:bootstrap?publicBootstrap(source,fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'))
+   :relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
   const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=(grouped.has(relative)||source!==selected)?groupBlockConstants(compiled.code):compiled.code,target=relative;
   const output=path.join(root,target);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,code);
   if(relative==='visual-search/public-config-v1.js'){
@@ -508,7 +525,7 @@ async function build(root,{publicLive=false}={}){
    home.standalone={source:relative,source_sha256:hash(source),target:name,sha256:hash(searchForm),
     served:Buffer.byteLength(searchForm),gzip:zlib.gzipSync(searchForm,{level:9}).length};
   }
-  files.push({src,source:relative,target,...(source!==selected?{projection:'public-local-api'}:{}),private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
+  files.push({src,source:relative,target,...(source!==selected?{projection:bootstrap?'live-hints':'public-local-api'}:{}),private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
  }
  // Tie the subset to the exact form and lifecycle too. During a rolling
  // deployment an older lifecycle still requires the complete data adapter.
@@ -641,5 +658,5 @@ async function build(root,{publicLive=false}={}){
  const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI};
+module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap};
 if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

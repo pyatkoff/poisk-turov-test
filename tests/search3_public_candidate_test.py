@@ -240,6 +240,10 @@ class PublicCandidateTest(unittest.TestCase):
         manifest, site = self.live_manifest, self.live / "site"
         # Older tabs must still be able to request their matching view.
         overlay = self.live / "overlay" / "visual-search"
+        bootstrap = "visual-search/public-bootstrap-v1.js"
+        self.assertIn("search3HandoffPrefetch", (self.review / "site" / bootstrap).read_text())
+        self.assertNotIn("search3HandoffPrefetch", (site / bootstrap).read_text())
+        self.assertIn("search3ResultHints", (site / bootstrap).read_text())
         self.assertTrue((overlay / "result-styles-v2.js").is_file())
         self.assertFalse((overlay / "result-styles-v1.js").exists())
         for stem in ("tour", "result"):
