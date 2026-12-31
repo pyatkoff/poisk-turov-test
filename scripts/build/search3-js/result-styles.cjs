@@ -5,6 +5,7 @@
 // order instead. Only the build walks the CSS, never the browser.
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
+const {directFormCSS}=require('./compact-css.cjs');
 const {gzipSync}=require('node:zlib');
 const hash=text=>crypto.createHash('sha256').update(text).digest('hex');
 function inline(source){
@@ -78,7 +79,7 @@ function packedParts(parts,grouped=false){
  return '('+unpack.toString()+')('+JSON.stringify(packed)+','+JSON.stringify(words.join(' '))+'.split(" "))';
 }
 function compileStyles(entry,form,mobile,styles,controls){
- const base=inline(form)+'\n'+inline(mobile);
+ const base=inline(directFormCSS(form))+'\n'+inline(mobile);
  const full=inline(styles)+'\n'+inline(controls);
  const parts=ranges(base,full);
  assert.strictEqual(restore(base,parts),full);

@@ -222,6 +222,20 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertEqual((self.live / "overlay" / target).read_bytes(), payload)
         self.assertFalse((self.review / "site" / target).exists())
 
+    def test_public_calendar_receipt_preserves_both_compiled_owners(self) -> None:
+        site = self.live / "site"
+        target = "visual-search/public-calendar-receipt-v1.js"
+        owners = [site / "prototype-search" / name
+                  for name in ("calendar-exact-hotel-v1.js", "source-receipt-v1.js")]
+        pins = " ".join(self.tool.file_metadata(file)["sha256"] for file in owners)
+        payload = f"/* Search3 calendarreceipt {pins} */\n".encode() + b"\n;\n".join(file.read_bytes() for file in owners)
+        descriptor = json.loads((self.live / "compiler-output.json").read_text())["publicCalendarReceipt"]
+        self.assertEqual(descriptor["target"], target)
+        self.assertEqual(descriptor["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual((site / target).read_bytes(), payload)
+        self.assertEqual((self.live / "overlay" / target).read_bytes(), payload)
+        self.assertFalse((self.review / "site" / target).exists())
+
     def test_explicit_live_closure_retains_main_and_has_no_offline_or_php_expansion(self) -> None:
         manifest, site = self.live_manifest, self.live / "site"
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")

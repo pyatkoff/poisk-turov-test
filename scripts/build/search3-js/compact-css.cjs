@@ -121,9 +121,18 @@ const buttonFormStamp = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cb
 // looking up the overlapping full family for each fallback size and weight.
 // Restore the regular stack as soon as editing is available, even on error.
 // Desktop can skip offscreen landing sections just as the mobile page does.
-const firstPaint = '@media screen{body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}}'
-  + '@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
+const homeSections = '@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
   + '{content-visibility:auto;contain-intrinsic-block-size:auto 240px}.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 440px}}';
+
+const firstPaint = '@media screen{body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}}'
+  + homeSections;
+
+// Only the direct search lacks the landing sections. Keep the font rule
+// and refuse to trim an unreviewed sheet or a modified trailing block.
+function directFormCSS(code) {
+  return code.startsWith(buttonFormStamp) && code.endsWith(firstPaint)
+    ? code.slice(0, -homeSections.length) : code;
+}
 
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
@@ -476,4 +485,4 @@ function compactCSS(code) {
   return Buffer.byteLength(output) < Buffer.byteLength(code) ? output : code;
 }
 
-module.exports = { compactFormDeclarations, compactCSS, compactHomeCSS, printCSS, parsed, groupAdjacentMedia };
+module.exports = { directFormCSS, compactFormDeclarations, compactCSS, compactHomeCSS, printCSS, parsed, groupAdjacentMedia };

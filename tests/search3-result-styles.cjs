@@ -35,7 +35,17 @@ const [prefix,base]=split;
 assert(!prefix.includes('@font-face'), 'the critical entry must not duplicate the active font set');
 assert(Buffer.byteLength(entry)<=95000 && !/<|\r|@import/i.test(entry));
 const rebase=text=>text.replaceAll('url(./assets/','url(/visual-search/assets/');
-const compact=rebase(form)+'\n'+rebase(mobile);
+// The last desktop block belongs to sections below the homepage form.
+const homeOnly='@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
+ +'{content-visibility:auto;contain-intrinsic-block-size:auto 240px}.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 440px}}';
+assert(form.endsWith(homeOnly));
+assert(!base.includes('.at-home-page'),'direct search must not ship homepage sections');
+const compact=rebase(form.slice(0,-homeOnly.length))+'\n'+rebase(mobile);
+for(const other of [form+'/* later */',form.replace(/(home )[a-f0-9]{64}/,'$1'+'0'.repeat(64)),form.replace('auto 440px','auto 441px')]){
+ assert.notEqual(other,form);
+ const variant=compileStyles(app,other,mobile,styles,controls);
+ assert.equal(variant.base,rebase(other)+'\n'+rebase(mobile),'preserve an unknown stylesheet or a changed suffix');
+}
 const expected=rebase(styles)+'\n'+rebase(controls);
 const faces=css=>css.match(/@font-face\{[^{}]+\}/g);
 assert.equal(faces(initial).length,3);
@@ -43,6 +53,7 @@ assert.deepEqual(faces(base),faces(initial),'the initial form supplies every fac
 const busy='body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}';
 assert.equal(form.split(busy).length,2,'only the initial disabled form may skip the full fallback');
 assert(form.includes('@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer){content-visibility:auto;'));
+assert(base.includes(busy),'preserve the font override on direct entry');
 assert(!mobile.includes(busy)&&!expected.includes(busy));
 assert.deepEqual(faces(expected),faces(initial),'both result activation paths preserve the same font set');
 const wait=printCSS(src('scripts/build/search3-js/waiting.css'));

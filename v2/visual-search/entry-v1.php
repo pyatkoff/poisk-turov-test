@@ -495,12 +495,29 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
     $file = __DIR__ . '/' . $variant;
     if (!is_file($file) || is_link($file) || !is_readable($file)) return false;
     $hashes = [];
+    $joined = $scope === 'profiles' || $scope === 'calendarreceipt';
+    $parts = [];
     foreach (array_merge([$parent], $dependencies) as $name) {
         $path = __DIR__ . '/' . $name;
         if (!is_file($path) || !is_readable($path)) return false;
-        $hashes[] = v2_visual_asset_digest($path, $versions);
+        if ($joined) {
+            // The paired scripts reuse the two owners verbatim. Read each
+            // once, with the same bounded byte/digest cache as inline CSS.
+            $part = v2_visual_sheet($path, $versions, 90000);
+            if ($part === null) return false;
+            $parts[] = $part[0];
+            $hashes[] = $part[1];
+        } else {
+            $hashes[] = v2_visual_asset_digest($path, $versions);
+        }
     }
     $proof = '/* Search3 ' . $scope . ' ' . implode(' ', $hashes) . ' */' . "\n";
+    if ($joined) {
+        // A partial copy can still have a complete header. Check the body
+        // and keep the digest of those same bytes for the versioned URL.
+        $expected = $proof . implode("\n;\n", $parts);
+        return (v2_visual_sheet($file, $versions, strlen($expected))[0] ?? null) === $expected;
+    }
     return file_get_contents($file, false, null, 0, strlen($proof)) === $proof;
 }
 
@@ -792,7 +809,16 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                     $graph[$index] = $dataScript;
                 }
                 if ($split) {
-                    // Keep the cold form on independent scripts. Only a results
+                    // Decorate the selected data adapter before the lifecycle binds.
+                    // Splice after data first so packing profiles below cannot shift this index.
+                    $calendar = '../prototype-search/calendar-exact-hotel-v1.js';
+                    $receipt = '../prototype-search/source-receipt-v1.js';
+                    if (($emptyEntry || $receive)
+                        && array_slice($graph, $index + 1, 3) === [$calendar, $receipt, '../prototype-search/search-lifecycle-v1.js']
+                        && v2_visual_variant($calendar, 'public-calendar-receipt-v1.js', [$receipt], 'calendarreceipt', $versions)) {
+                        array_splice($graph, $index + 1, 2, ['./public-calendar-receipt-v1.js']);
+                    }
+                    // Keep the cold form on independent profile scripts. Only a results
                     // handoff benefits from packing the adjacent profile pair.
                     // Mixed installs keep both independent defer tags.
                     $profiles = '../search3-canonical-profiles-v1.js';

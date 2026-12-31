@@ -308,15 +308,19 @@ async function disabledSourceAPI(file){
  const app=manifest.files.find(file=>file.target==='visual-search/app.js');
  assert(app.private_function_bindings.length>200,'actual eligible private app declarations recorded');
  const additional=['tour-controller-v4.js','prototype-search/data.js','search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
- 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js',
+ 'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js','visual-search/public-config-v1.js',
  'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js'];
  for(const file of manifest.files)if(file!==app){
+  if(file.target==='visual-search/public-config-v1.js'){
+   // Only direct private calls may change. The exposed helpers keep their names.
+   assert.deepEqual(file.private_function_bindings,['receiveForm','startCatalogReads']);
+  }
   if(additional.includes(file.target))assert(file.private_function_bindings.length>0,'bounded derived asset records eligible declarations');
   else assert.deepEqual(file.private_function_bindings,[],'assets outside the allowlist retain function names');
  }
  // Observe actual namespace APIs and request/payload/presentation behavior in
  // fresh VMs, without instrumenting or modifying any readable runtime source.
- const apiNames={'prototype-search/calendar-exact-hotel-v1.js':'AnyTourPrototypeData',
+ const apiNames={'visual-search/public-config-v1.js':'AnyTourPublicConfigV1','prototype-search/calendar-exact-hotel-v1.js':'AnyTourPrototypeData',
   'prototype-search/source-receipt-v1.js':'AnyTourPrototypeData','visual-search/public-bootstrap-v1.js':'AnyTourPublicBootstrapV1',
   'visual-search/public-url-v1.js':'AnyTourPublicSearchURLV1','tour-controller-v4.js':'V2TourController','prototype-search/data.js':'AnyTourPrototypeData',
   'search3-local-db-provider-v1.js':'AnyTourLocalDbProviderV1','visual-search/local-db-parser.js':'AnyTourLocalDbProviderV1','visual-search/flight-picker-v18.js':'AnyTourFlightPickerV18'};
@@ -327,6 +331,16 @@ async function disabledSourceAPI(file){
   const window={location,V2_CONFIG:{},V2Runtime:{state:{searchId:17},api:rejectHTTP},fetch:rejectHTTP,
    Search3CanonicalProfilesV1:{create:()=>({})},V2LeadSearchContext:{enrichPayload:payload=>payload},addEventListener:type=>events.push('window:'+type)};
   const host={dataset:{}};
+  if(target==='visual-search/public-config-v1.js'){
+   const config={schemaVersion:1,profile:'live',scenario:'family',publicBase:'/poisk-turov/',resourceBase:'/visual-search/',
+    api:'/api-v2.php',leadApi:'/_preview/search3-next-candidate/preview-lead-disabled.php',
+    anexApi:'/_preview/search3-anex-candidate/api-anex-search3-preview.php',metrikaCounter:0};
+   Object.assign(location,{
+    pathname:config.publicBase,search:'?searched=1',href:'https://anytoour.ru/poisk-turov/?searched=1'});
+   window.document=document;
+   document.currentScript={dataset:{search3PublicConfig:JSON.stringify(config),search3Receive:'separate'},
+    nextElementSibling:{addEventListener:type=>events.push('mapper:'+type)}};
+  }
   if(apiNames[target]==='AnyTourPrototypeData'&&target!=='prototype-search/data.js'){
    document.getElementById=id=>id==='results'?host:null;
    window.AnyTourLocalDbProviderV1={parse:rejectHTTP};
@@ -335,7 +349,8 @@ async function disabledSourceAPI(file){
     calendarPrices:()=>17,resumeCached(){},params:rejectHTTP,sameScope:rejectHTTP,project:rejectHTTP
    });
   }
-  vm.runInNewContext(code,{window,document,location,URL,URLSearchParams,AbortController,structuredClone,setTimeout,clearTimeout,fetch:rejectHTTP},{filename:target});
+  const context=vm.createContext({window,document,location,URL,URLSearchParams,AbortController,structuredClone,setTimeout,clearTimeout,fetch:rejectHTTP});
+  for(const part of Array.isArray(code)?code:[code])vm.runInContext(part,context,{filename:target});
   const api=window[apiNames[target]];assert(api,target+' exposes the existing namespace');
   const descriptors=Reflect.ownKeys(api).map(key=>{const d=Object.getOwnPropertyDescriptor(api,key),v=api[key];return {key,enumerable:d.enumerable,configurable:d.configurable,writable:d.writable,
    get:d.get&&{name:d.get.name,arity:d.get.length},set:d.set&&{name:d.set.name,arity:d.set.length},
@@ -360,6 +375,12 @@ async function disabledSourceAPI(file){
    const receipt=JSON.parse(host.dataset.searchReceipt);
    assert.equal(receipt.phase,'complete');
    behavior={packets,query,receipt};
+  }else if(target==='visual-search/public-config-v1.js'){
+   assert.equal(api.valid,true);
+   assert.equal(typeof api.readForm,'function');
+   assert.equal(typeof api.confirmedPlans,'function');
+   assert.deepEqual(events,['mapper:load'],'defer catalog reads until URL validation');
+   behavior={config:window.V2_CONFIG,asset:api.asset('entry-app-v1.js')};
   }else if(target==='tour-controller-v4.js'){
    const session=api.createLeadSession({tour:{id:'fixture',price:120000,adults:2,nights:7,date:'2026-10-13',hotel:{name:'Вымышленный отель'}},searchId:17,search:{},flight:null});
    const values=new Map([['name','Тест'],['phone','+7 000 000-00-00'],['comment','Проверка'],['consent','1']]);
@@ -378,6 +399,20 @@ async function disabledSourceAPI(file){
  for(const target of additional){
   const readable=fs.readFileSync(path.resolve(__dirname,'../v2',target),'utf8'),served=fs.readFileSync(path.join(root,target),'utf8');
   assert.deepEqual(observeAsset(served,target),observeAsset(readable,target),target+' retains public names/arity/descriptors and behavior');
+ }
+ if(manifest.publicCalendarReceipt){
+  const pair=manifest.publicCalendarReceipt;
+  const targets=['prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js'];
+  const parts=targets.map(target=>fs.readFileSync(path.join(root,target),'utf8'));
+  const served=fs.readFileSync(path.join(root,pair.target),'utf8');
+  assert.equal(hash(served),pair.sha256);
+  assert.equal(served,'/* Search3 calendarreceipt '+parts.map(hash).join(' ')+' */\n'+parts.join('\n;\n'));
+  for(const level of [6,9]){
+   const size=code=>zlib.gzipSync(code,{level}).length;
+   assert(size(served)<size(parts[0])+size(parts[1]),'pair must reduce transfer including pins');
+  }
+  // Run the same calendar and receipt exercises against both arrangements.
+  for(const target of targets)assert.deepEqual(observeAsset(served,target),observeAsset(parts,target),target+' keeps both wrappers and behavior');
  }
  // Exercise the real compiled catalog, bridge and lifecycle without a lead
  // runtime. Neither a submitted form nor a programmatic run can start a search.
