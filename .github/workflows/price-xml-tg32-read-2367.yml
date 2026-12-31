@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '4b6a69de544f53ebcd31b8fcbc8593032e3f87e2'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'daaa1682389a7bd4922bd2c43e9d26527f2dfe92'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -331,6 +331,9 @@ jobs:
                         $xTime=$clock($clean($block));$pTime=$clock($txt);
                         $row['price_clock_diff_min']=$xTime&&$pTime?intdiv($xTime-$pTime,60):null;
                         $row['public_prior_exact']=$pTime>0&&intdiv((int)stamp($item['observed_at']??null),60)===intdiv($pTime,60);
+                        $priceText='💰 '.$block;
+                        $rehash=str_replace(gmdate('d.m.Y, H:i',$xTime+10800),gmdate('d.m.Y, H:i',$pTime+10800),$priceText);
+                        $row['prior_hash_matches']=hash('sha256',$rehash)===($item['terms_sha256']??null);
                         $row['prior_full']=str_contains($txt,$clean($block));
                     }
                 }
@@ -358,11 +361,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2026-12-31T11:25:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2026-12-31T11:30:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2026-12-31T11:25:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2026-12-31T11:30:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
