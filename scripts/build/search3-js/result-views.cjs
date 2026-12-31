@@ -327,6 +327,21 @@ function viewportProjection(code,home=false){
  return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
   owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
 }
+// The guarded public controller renders only messenger actions in the
+// contact dialog. Neither a lead form nor its phone field can consume
+// viewport space. Keep the separate price handling in the tour dialog.
+function messengerViewport(source,replaceOnce){
+ if(!source.includes("window.V2_CONFIG.search3ContactMode!=='messenger-only'")||
+    !source.includes("throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;"))
+  throw Error('Messenger viewport requires the LIVE contact guard');
+ source=replaceOnce(source,
+  "application=['selected-tour','provider-application','anex-application'].includes(modalType)&&!!m.querySelector('#prototype-lead-form')",
+  'application=false');
+ return replaceOnce(source,
+  `const price=m.querySelector('.footer-total'),phone=body.querySelector('[name="phone"]');
+  if(price&&phone&&body.clientHeight>0&&price.getBoundingClientRect().height>0){`,
+  'if(false){');
+}
 function withoutPreviewStatus(source){
  const assert=require('node:assert/strict');
  // The public renderer removes the prototype tools, including on the
@@ -531,7 +546,7 @@ function initialFormWork(code,home=false){
  return code;
 }
 async function splitResults({start,app,resultOwner=app,compact,partition,replaceOnce,hash,panel,flight}){
- start=viewportProjection(start);
+ start=messengerViewport(viewportProjection(start),replaceOnce);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
@@ -562,4 +577,4 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initialFormWork(initial),true),view,version,moved:[...moved]};
 }
-module.exports={initialFormWork,formHandoff,withoutPreviewStatus,viewportProjection,splitResults,deferHotelActions,fixedModalState};
+module.exports={initialFormWork,formHandoff,withoutPreviewStatus,viewportProjection,messengerViewport,splitResults,deferHotelActions,fixedModalState};

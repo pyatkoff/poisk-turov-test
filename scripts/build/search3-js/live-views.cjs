@@ -254,8 +254,9 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  start=preserveDepartureDraft(start);
  // The full LIVE receiver rejects the home-only form too. Apply the
  // same picker projection without changing the deferred view's owner.
- const {withoutPreviewStatus,splitResults}=require('./result-views.cjs');
- const app=header(pins)+await compact(withoutPreviewStatus(directDestination(start)));
+ const {withoutPreviewStatus,messengerViewport,splitResults,fixedModalState}=require('./result-views.cjs');
+ const receiver=messengerViewport(fixedModalState(start),replaceOnce);
+ const app=header(pins)+await compact(withoutPreviewStatus(directDestination(receiver)));
  const entry=await splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
