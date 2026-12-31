@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'a5413c3c33a2dccafef1da4b257b245e710ffc13'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bb9d24436e3f4daac42ae5b422e3a08e92d5da81'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -294,7 +294,13 @@ jobs:
                 $ages[]=[(int)(time()-$at),$next-time(),isset($ticket['retry'])?($next>=$ticket['retry']?'stale_public':'scheduled'):'no_ticket',isset($item['telegram_reselection']),isset($item['withdrawal_pin'])];
                 if($next<=time())$due++;
             }
-            return ['original_queues'=>$cohortStats,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
+                        $detail=[];$ads=$j['telegram_ads'];
+            foreach(array_intersect($cohort[1],$ads['waiting']??[]) as $i=>$id){
+                $item=$ads['confirmed'][$id]??$ads['previous'][$id]??[];
+                $primary=$j['telegram_confirmed'][$id]??[];
+                $detail[]=['position'=>$i,'confirmed'=>isset($ads['confirmed'][$id]),'withdrawn'=>($item['state']??null)==='withdrawn','previous'=>isset($ads['previous'][$id]),'negative'=>isset($ads['negative'][$id]),'original_hold'=>isset($j['holds'][$id]),'primary'=>!!$primary,'same_record'=>($item['record_id']??null)===($primary['record_id']??''),'same_terms'=>($item['terms_sha256']??null)===($primary['terms_sha256']??''),'primary_newer'=>($item['observed_at']??'')<($primary['observed_at']??''),'latest_primary'=>stamp($primary['at']??null)>$since,'pending'=>isset($ads['pending'][$id]),'historical'=>in_array($id,[1429,28581,42539],true)];
+            }
+            return ['wait_detail'=>$detail,'original_queues'=>$cohortStats,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
                 'pending_age_unknown'=>$unknown,'recent_cycles'=>$history,'cursor_exact'=>true,'cursor_primary'=>count($j['telegram_pending']??[]),
                 'cursor_additional'=>count($j['telegram_ads']['pending']??[]),
                 'primary_confirmed_since_app'=>$primary,'additional_confirmed_since_app'=>$extra,
