@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'bb9d24436e3f4daac42ae5b422e3a08e92d5da81'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'ae907d59c9e05964b6d65bca1beb60ff990c7601'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -295,10 +295,39 @@ jobs:
                 if($next<=time())$due++;
             }
                         $detail=[];$ads=$j['telegram_ads'];
+            $readPublic=static function(string $url,int $max){
+                $ctx=stream_context_create(['http'=>['timeout'=>8,'follow_location'=>0,'user_agent'=>'Mozilla/5.0']]);
+                return @file_get_contents($url,false,$ctx,0,$max)?:'';
+            };
+            $rawFeed=$readPublic('https://app.anytoour.ru/feed/hotel-posts-telegram.xml',4000000);
+            $xml=new DOMDocument();$feedOk=$rawFeed!==''&&@$xml->loadXML($rawFeed,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+            $xp=new DOMXPath($xml);
             foreach(array_intersect($cohort[1],$ads['waiting']??[]) as $i=>$id){
-                $item=$ads['confirmed'][$id]??$ads['previous'][$id]??[];
-                $primary=$j['telegram_confirmed'][$id]??[];
-                $detail[]=['position'=>$i,'confirmed'=>isset($ads['confirmed'][$id]),'withdrawn'=>($item['state']??null)==='withdrawn','previous'=>isset($ads['previous'][$id]),'negative'=>isset($ads['negative'][$id]),'original_hold'=>isset($j['holds'][$id]),'primary'=>!!$primary,'same_record'=>($item['record_id']??null)===($primary['record_id']??''),'same_terms'=>($item['terms_sha256']??null)===($primary['terms_sha256']??''),'primary_newer'=>($item['observed_at']??'')<($primary['observed_at']??''),'latest_primary'=>stamp($primary['at']??null)>$since,'pending'=>isset($ads['pending'][$id]),'historical'=>in_array($id,[1429,28581,42539],true)];
+                $item=$ads['confirmed'][$id]??[];$mid=(int)($item['mid']??0);
+                $row=['position'=>$i,'verified'=>($item['state']??'')==='verified','expired'=>stamp($item['observed_at']??null)<time()-86400,'xml_ok'=>$feedOk];
+                $node=$xp->query('//offer[@id="tg_'.(int)$id.'"]')->item(0);
+                $u=$node?$xp->evaluate('string(url)',$node):'';
+                $row['routed']=$mid>0&&in_array($u,['https://t.me/anytour/'.$mid,'https://t.me/any_toour/'.$mid],true);
+                if($row['routed']){
+                    $dest=substr($u,13);
+                    $html=$readPublic('https://t.me/s/'.$dest,2600000);
+                    $doc=new DOMDocument();
+                    $row['loaded']=$html!==''&&@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+                    $query=new DOMXPath($doc);
+                    $texts=$query->query('//*[@data-post="'.$dest.'"]//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_text ")]');
+                    $row['texts']=$texts->length;
+                    $block=explode("\n\n",explode("\n\n💰 ",$xp->evaluate('string(description)',$node))[1]??'')[0];
+                    $row['priced']=!empty($block);
+                    if($texts->length===1&&$block!==''){
+                        $clean=static fn($s)=>preg_replace('/[\s\x{fe0f}]+/u','',$s);
+                        $txt=$clean($texts->item(0)->textContent);
+                        $row['has_price']=str_contains($txt,'₽');
+                        $row['amount']=str_contains($txt,$clean(explode("\n",$block)[0]));
+                        $row['terms']=str_contains($txt,$clean(explode("\nЦена найдена",$block)[0]));
+                        $row['prior_full']=str_contains($txt,$clean($block));
+                    }
+                }
+                $detail[]=$row;
             }
             return ['wait_detail'=>$detail,'original_queues'=>$cohortStats,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
                 'pending_age_unknown'=>$unknown,'recent_cycles'=>$history,'cursor_exact'=>true,'cursor_primary'=>count($j['telegram_pending']??[]),
