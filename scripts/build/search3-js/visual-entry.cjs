@@ -498,8 +498,8 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='9a002a441c23f7b07e3d794a0d725f56a25e43fbe0ba21932c6dbfbcf6b80772'
-   ||hash(source)!=='eed263fcb527d912db347d08fd2034a1743e96716aee6317c644fa24e75315a3')return source;
+ if(hash(entry)!=='6a8d50bb82cf6278b0220a6896e8d7c8a3ecaf05a89fb89703e6025f2cf09bb0'
+   ||hash(source)!=='d6d57d8ac28c6328b3b50f31a3f9e3a307c132f62d405f5c95af6bba8d32cfa5')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);
  assert(begin>0&&end>begin,'review handoff prefetch boundary changed');
@@ -528,7 +528,7 @@ async function directBootstrap(source,owner,config){
  assert(!input.includes('search3ReviewScenario')||input.includes("if(false)output.set('scenario',cfg.search3ReviewScenario)"));
  const {code}=await terser.minify(input,{
   compress:{defaults:false,dead_code:true,unused:true,reduce_vars:true,evaluate:true,conditionals:true,
-   join_vars:true,if_return:true,side_effects:true,passes:4},
+   join_vars:true,if_return:true,side_effects:true,booleans:true,passes:4},
   mangle:{properties:false},keep_fnames:retainedNames(owner.private_function_bindings),keep_classnames:true
  });
  parsed(code);
@@ -539,8 +539,30 @@ async function directBootstrap(source,owner,config){
  const proof=hash(owner.sha256+' '+config.sha256+'\n'+code);
  return '/* Search3 entrybootstrap '+proof+' */\n'+code;
 }
+// A clean home submission only commits navigation. Include the same
+// lifecycle with that condition fixed, so the supplier reducer, callbacks
+// and scope observer are not downloaded before reaching the result page.
+// The PHP entry still requires the data stamp for all five owners.
+async function navigationForm(form,source){
+ if(hash(source)!=='fbe8e9052433c0afaee1128338ee4d36b45efc27916614caa55a2637d8d6f60f')return form;
+ const input=source.replace('if (window.AnyTourPrototypeSearchLifecycleV1) return;',
+   'if (window.AnyTourPrototypeSearchLifecycleV1 || window.AnyTourPrototypeData?.navigationOnly !== true) return;')
+  .replace('const navigationOnly = data?.navigationOnly === true;',
+   "if(data?.navigationOnly!==true)throw Error('Search3 navigation mismatch');const navigationOnly=true;")
+  .replace('scheduleCurrent(inspectSupplierScope)', 'null')
+  .replace('if (events && typeof events.addEventListener', 'if (!navigationOnly && events && typeof events.addEventListener');
+ const {code}=await terser.minify(input,{
+  compress:{dead_code:true,pure_getters:false,keep_fargs:true,passes:3},
+  mangle:{properties:false},keep_fnames:true,keep_classnames:true
+ });
+ assert(!/coverageGap|supplierScope|data\.search|resumeCached|addEventListener\("change"/.test(code));
+ for(const name of ['requestSubmit','commit','submit','navigationOnly','AnyTourPrototypeSearchLifecycleV1'])assert(code.includes(name));
+ const end=form.indexOf('\n')+1;
+ return form.slice(0,end)+'/* Search3 navigation */\n'+code+'\n;\n'+form.slice(end);
+}
 async function build(root,{publicLive=false}={}){
  root=path.resolve(root);verifyLeadRuntime(root);const graphs=inventory(root),files=[];
+ const lifecycleSource=fs.readFileSync(path.join(root,'prototype-search/search-lifecycle-v1.js'),'utf8');
  let home,dataSource,leadSource,appSource,liveBootstrap;
  for(const src of new Set(Object.values(graphs).flat())){
   const relative=path.posix.normalize(path.posix.join('visual-search',src));
@@ -567,7 +589,8 @@ async function build(root,{publicLive=false}={}){
    const landing=projectLanding(initialFormWork(formHandoff(source),true),
     fs.readFileSync(path.join(root,'visual-search/index.html'),'utf8'),
     fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'));
-   const variant=await homeForm(landing,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
+   const variant=await navigationForm(await homeForm(landing,hash(code),compiled.privateNames),lifecycleSource);
+   const target='visual-search/home-form-v1.js';
    const gzip=zlib.gzipSync(variant,{level:9}).length;
    assert(gzip<zlib.gzipSync(code,{level:9}).length*0.65,'home must save at least 35%');
    fs.writeFileSync(path.join(root,target),variant);
@@ -714,7 +737,7 @@ async function build(root,{publicLive=false}={}){
  const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt,entryBootstrap};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap,publicData};
+module.exports={navigationForm,groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap,publicData};
 // A whole-site archive carries an isolated review plus the separate, pinned
 // public variants. Both use the same unminified owners. Review tags and
 // permissions stay untouched. Do not mix the two profiles in a single graph.

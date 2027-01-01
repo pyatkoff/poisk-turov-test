@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const vm=require('node:vm'),zlib=require('node:zlib');
 const {parsed}=require('../scripts/build/search3-js/compact.cjs');
-const {homeForm,projectedAPI,privateFunctionBindings,syntax}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {homeForm,navigationForm,projectedAPI,privateFunctionBindings,syntax}=require('../scripts/build/search3-js/visual-entry.cjs');
 const read=file=>fs.readFileSync(path.resolve(__dirname,'../v2',file),'utf8');
 const gzip=code=>zlib.gzipSync(code,{level:9}).length;
 const names=['init','countries','regions','stop','lookupHotels','restoreHotel','catalog','date','text','meal','stayLabel'];
@@ -76,6 +76,33 @@ async function exercise(code){
  const shadow=await probe('const Set=root.factory,tvFailureCodes=new Set(["active"]),anexSearchFailureCodes=new Set(["observed"])');
  assert.match(shadow,/observed/);
 
+ // Compare real submit, cancellation, single binding and generation
+ // coalescing with the original navigation-only lifecycle.
+ const source=read('prototype-search/search-lifecycle-v1.js');
+ const marker='/* owner */\n';
+ const compactLifecycle=await navigationForm(marker,source);
+ assert(compactLifecycle.includes('/* Search3 navigation */'));
+ assert.equal(await navigationForm(marker,source+' '),marker);
+ assert(!compactLifecycle.includes('coverageGap'));
+ async function verifyNavigation(code){
+  const events=[],data={navigationOnly:true},window={AnyTourPrototypeData:data};
+  vm.runInNewContext(code,{window,queueMicrotask});
+  let submit,allowed=true;
+  const form={addEventListener(type,fn){assert.equal(type,'submit');submit=fn;},
+   requestSubmit(){events.push('request');submit({preventDefault(){events.push('prevent')}});}};
+  const life=window.AnyTourPrototypeSearchLifecycleV1.create({data,form,canSubmit:()=>allowed,prepare(){assert.fail();},
+   commit(){events.push('commit');},currentKey(){assert.fail();},afterSubmit:ok=>events.push(ok)});
+  assert(life.bind());assert(!life.bind());assert.equal(life.run(),false);
+  life.requestSubmit();life.invalidate();await Promise.resolve();assert.deepEqual(events,[]);
+  life.requestSubmit();life.requestSubmit();await Promise.resolve();
+  allowed=false;form.requestSubmit();
+  assert.deepEqual(events,['request','prevent','commit',false,'request','prevent']);
+ }
+ await verifyNavigation(source);await verifyNavigation(compactLifecycle);
+ for(const window of [{},{AnyTourPrototypeData:{navigationOnly:false}}]){
+  vm.runInNewContext(compactLifecycle,{window});
+  assert.equal(window.AnyTourPrototypeSearchLifecycleV1,undefined);
+ }
  const app=read('visual-search/app.js'),privateNames=privateFunctionBindings(parsed(app).tree);
  const before=await homeForm(app,'owner'),optimized=await homeForm(app,'owner',privateNames);
  assert.deepEqual(syntax(parsed(optimized).tree,true),syntax(parsed(before).tree,true),'only private names change');

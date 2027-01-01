@@ -11,21 +11,25 @@ assert(!live.includes('search3HandoffPrefetch'));
 assert.equal(publicBootstrap(input+' ',php),input+' ');
 assert.equal(publicBootstrap(input,php+' '),input);
 const urls=['/visual-search/styles.css?v=0123456789ab','/visual-search/public-data-v1.js?v=ab0123456789'];
-function check(code,connection,dataset={search3ResultHints:urls.join(' ')}){
+const app='/visual-search/public-app-v1.js?v=12345678abcd';
+const valid={search3ResultHints:urls.join(' '),search3ResultApp:app};
+function check(code,connection,dataset=valid,desktop=true){
  const links=[],field={};
  let click;
  const form={querySelector:()=>({}),addEventListener(type,fn){if(type==='click')click=fn;},
   removeEventListener(type,fn){if(type==='click'&&click===fn)click=null;}};
- const root={navigator:{connection},AnyTourPublicConfigV1:{valid:true,entry:'home'},
+ const root={navigator:{connection},matchMedia:desktop===null?undefined:query=>{
+  assert.equal(query,'(min-width: 1024px) and (hover: hover) and (pointer: fine)');return {matches:desktop};
+ },AnyTourPublicConfigV1:{valid:true,entry:'home'},
   V2_CONFIG:{search3FormOnly:true,search3PublicEntry:'live'},
   document:{currentScript:{dataset},getElementById:()=>form,
    createElement:()=>({}),head:{append:link=>links.push(link.href)}}};
  vm.runInNewContext(code,{window:root});
- const tap=isTrusted=>click?.({isTrusted,target:{closest:()=>field}});
+ const tap=(isTrusted,button=field)=>click?.({isTrusted,target:{closest:()=>button}});
  assert.deepEqual(links,[]);
  tap(false);
  assert.deepEqual(links,[]);
- tap(true);tap(true);
+ tap(true);tap(true);tap(true,{});
  return links;
 }
 for(const code of [input,live,...process.argv.slice(2).map(dir=>{
@@ -33,13 +37,16 @@ for(const code of [input,live,...process.argv.slice(2).map(dir=>{
  assert.equal(file.projection,'live-hints');
  return read(dir,'public-bootstrap-v1.js');
 })]){
- assert.deepEqual(check(code,{effectiveType:'4g'}),urls);
+ assert.deepEqual(check(code,{effectiveType:'4g'}),[...urls,app]);
+ assert.deepEqual(check(code,{effectiveType:'4g'},{search3ResultHints:urls.join(' ')}),urls);
+ for(const desktop of [false,null])assert.deepEqual(check(code,{effectiveType:'4g'},valid,desktop),[],
+  'touch and unknown devices must not prefetch on the first or second field');
  assert.deepEqual(check(code,{saveData:true}),[]);
  assert.deepEqual(check(code,{effectiveType:'3g'}),[]);
  assert.deepEqual(check(code,{},{search3ResultHints:urls.join(' ')+' bad'}),[]);
  if(code!==input)assert.deepEqual(check(code,{},{search3HandoffPrefetch:urls.join(' ')}),[]);
 }
-console.log('PASS public bootstrap build gates, trusted click, saveData, 3G and invalid hints');
+console.log('PASS public bootstrap build gates, trusted desktop click, touch suppression, saveData, 3G and invalid hints');
 
 // The empty search can acquire a query between the initial read and a
 // retry. Verify URL validation happens before any new catalog read.

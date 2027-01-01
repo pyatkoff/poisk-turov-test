@@ -787,7 +787,16 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 ];
                 if (!$standalone) $unused[] = '../search3-local-db-provider-v1.js';
                 if ($compactData) {
-                    if ($lazyProfiles) $unused[] = $profiles;
+                    if ($lazyProfiles) {
+                        $unused[] = $profiles;
+                        // The five-parent data stamp binds this exact form to
+                        // its lifecycle owner. Older forms need the full file.
+                        $formBytes = v2_visual_sheet(__DIR__ . '/' . $formScript, $versions, 120000)[0] ?? '';
+                        if (str_starts_with($formBytes, '/* Search3 home ' . v2_visual_asset_digest(__DIR__ . '/app.js', $versions)
+                            . " */\n/* Search3 navigation */\n")) {
+                            $unused[] = '../prototype-search/search-lifecycle-v1.js';
+                        }
+                    }
                     $dataScript = './' . $catalogScript;
                     $graph[$dataIndex] = $dataScript;
                     array_push($unused, '../lead-search-context.js', './lead-runtime-v1.js', '../prototype-search/lead.js');
@@ -835,12 +844,11 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                         && v2_visual_variant($calendar, 'public-calendar-receipt-v1.js', [$receipt], 'calendarreceipt', $versions)) {
                         array_splice($graph, $index + 1, 2, ['./public-calendar-receipt-v1.js']);
                     }
-                    // Keep the cold form on independent profile scripts. Only a results
-                    // handoff benefits from packing the adjacent profile pair.
+                    // Share the verified profile pair on the clean form and receiver.
                     // Mixed installs keep both independent defer tags.
                     $profiles = '../search3-canonical-profiles-v1.js';
                     $local = '../search3-local-db-provider-v1.js';
-                    if ($receive && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
+                    if (($receive || $emptyEntry) && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
                         && v2_visual_variant($profiles, 'public-profiles-v1.js', [$local], 'profiles', $versions)) {
                         array_splice($graph, $index - 2, 2, ['./public-profiles-v1.js']);
                     }
@@ -1060,6 +1068,18 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // Reuse the landing font across the document change. Only uncached
         // result pages vary by this hint. Keep cold deep links on one Latin face.
         $fromHome = ($receive ?? false) && $homeReferrer;
+        // A touch device does not speculate on result assets. Preload
+        // only the two exact script owners on this committed navigation.
+        if ($fromHome && ($app ?? null) === './public-app-v1.js' && $dataScript === './public-data-v1.js') {
+            $early = '';
+            foreach ([$app, $dataScript] as $owner) {
+                $url = v2_visual_search_public_asset_url($owner, $config, $versions);
+                if (str_contains($html, '<script src="' . $url . '" defer></script>')) {
+                    $early .= '<link rel="preload" as="script" href="' . $url . '" fetchpriority="high">';
+                }
+            }
+            $html = v2_visual_search_replace($html, '<title>', $early . '<title>');
+        }
         // Use the same URL on all entries for the site PNG, versioned by its
         // source SVG. Keep the standalone icon on mixed or partial installs.
         if (function_exists('v2_render_site_favicon')) {

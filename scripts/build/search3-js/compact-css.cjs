@@ -151,6 +151,13 @@ function compactHomeCSS(code) {
     if ((buttonForm || mobileForm) && nodes[0]?.type === 'ClassSelector'
         && (nodes[0].name === 'field-control' || nodes[0].name === 'search-secondary')
         && legacyPickerSelectors.has(css.generate(selector))) return true;
+    // A return action in the modal footer only appears after mounting
+    // results. Do not remove the other picker buttons or mixed :has lists.
+    if (buttonForm && nodes[0]?.type === 'IdSelector' && nodes[0].name === 'modal') {
+      const key = css.generate(selector);
+      if (key === '#modal #modal-footer>[data-action="return-to-results"]'
+          || key === '#modal #modal-footer:has(>[data-action="return-to-results"])') return true;
+    }
     // These exact selectors require results or a messenger contact panel.
     // Preserve other :has() arguments and every mixed form selector.
     if (nodes[0]?.type === 'IdSelector' && nodes[0].name === 'modal-footer'

@@ -2,7 +2,7 @@
 // Exercise the production form compiler without a network or a browser.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {initialFormWork,formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
-const {homeForm,projectLanding}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {homeForm,projectLanding,navigationForm}=require('../scripts/build/search3-js/visual-entry.cjs');
 const {directDestination}=require('../scripts/build/search3-js/live-views.cjs');
 // The waiting view belongs to home. Direct search must still fetch resorts,
 // debounce lookups and display a genuine country error outside the picker.
@@ -216,7 +216,16 @@ async function check(source,expected,pruned){
  for(const name of ['app','entry-app-v1','public-app-v1','home-form-v1','search-form-v1']){
   const code=fs.readFileSync(path.join(root,name+'.js'),'utf8');
   assert.equal(code.includes('applied-main'),name!=='home-form-v1',name+' applied results summary');
-  for(const marker of ['#messenger-return','afterSubmit','scheduleCompactSearch','К отелю','continue-hotel-offer','roomDisclosure'])
+  // The navigation helper still accepts the optional afterSubmit hook.
+  // Check its complete bytes, then verify the app never registers that hook.
+  if(name==='home-form-v1'){
+   const lifecycle=fs.readFileSync(path.resolve(__dirname,'../v2/prototype-search/search-lifecycle-v1.js'),'utf8');
+   const header=code.slice(0,code.indexOf('\n')+1);
+   const prefix=await navigationForm(header,lifecycle);
+   assert(prefix.includes('/* Search3 navigation */')&&code.startsWith(prefix));
+   assert(!code.slice(prefix.length).includes('afterSubmit'));
+  }else assert(code.includes('afterSubmit'));
+  for(const marker of ['#messenger-return','scheduleCompactSearch','К отелю','continue-hotel-offer','roomDisclosure'])
    assert.equal(code.includes(marker),name!=='home-form-v1',name+' result-only control '+marker);
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
