@@ -498,7 +498,7 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='6a8d50bb82cf6278b0220a6896e8d7c8a3ecaf05a89fb89703e6025f2cf09bb0'
+ if(hash(entry)!=='2788a9b70da12e784bf009d5cba13a1f8a4990e302df7ca5a157009736651236'
    ||hash(source)!=='d6d57d8ac28c6328b3b50f31a3f9e3a307c132f62d405f5c95af6bba8d32cfa5')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);

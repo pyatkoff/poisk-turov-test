@@ -684,7 +684,7 @@ class PublicEntryTest(unittest.TestCase):
             data = "/visual-search/public-data-v1.js" if paired else "/prototype-search/data.js"
             for query in ("", "utm_source=ads", "searched=0", "searched=1", "country=4&searched=1"):
                 receiver = query in ("searched=1", "country=4&searched=1")
-                expected = [packed] if combined and (receiver or not query) else separate
+                expected = [packed] if combined and receiver else separate
                 uri = "/poisk-turov/" + ("?" + query if query else "")
                 html, status = self.render(query=query, uri=uri)
                 self.assertEqual(status["status"], 200)

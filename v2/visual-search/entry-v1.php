@@ -844,11 +844,12 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                         && v2_visual_variant($calendar, 'public-calendar-receipt-v1.js', [$receipt], 'calendarreceipt', $versions)) {
                         array_splice($graph, $index + 1, 2, ['./public-calendar-receipt-v1.js']);
                     }
-                    // Share the verified profile pair on the clean form and receiver.
+                    // Keep the cold form on independent profile scripts. Only a results
+                    // handoff benefits from packing the adjacent profile pair.
                     // Mixed installs keep both independent defer tags.
                     $profiles = '../search3-canonical-profiles-v1.js';
                     $local = '../search3-local-db-provider-v1.js';
-                    if (($receive || $emptyEntry) && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
+                    if ($receive && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
                         && v2_visual_variant($profiles, 'public-profiles-v1.js', [$local], 'profiles', $versions)) {
                         array_splice($graph, $index - 2, 2, ['./public-profiles-v1.js']);
                     }
