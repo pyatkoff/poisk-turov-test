@@ -184,7 +184,7 @@ async function disabledSourceAPI(file){
  const panel=fs.readFileSync(path.join(root,'visual-search/filter-panel-v1.js'),'utf8');
  const flightOwner=fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8');
  assert.equal(entryApp.target,'visual-search/entry-app-v1.js');
- assert.equal(resultView.target,'visual-search/result-view-v4.js');
+ assert.equal(resultView.target,'visual-search/result-view-v5.js');
  assert.equal(tourView.target,'visual-search/tour-view-v4.js');
  // Existing tabs still request the previous generation by filename.
  // Neither new controller may accidentally send them to a changed module.
@@ -192,7 +192,7 @@ async function disabledSourceAPI(file){
   assert(code.includes('tour-view-v4.js'));
   assert.doesNotMatch(code,/(?:tour|result)-view-v[123]\.js/);
  }
- assert(entry.includes('result-view-v4.js'));
+ assert(entry.includes('result-view-v5.js'));
  assert.equal(entryApp.onDemand.target,resultView.target);
  assert(entry.startsWith('/* Search3 entryapp '+[liveApp.sha256,hash(panel),hash(flightOwner),resultView.sha256].join(' ')+' */\n'));
  assert(result.startsWith(panel+'\n;\n'+flightOwner+'\n;\n'));
@@ -204,9 +204,14 @@ async function disabledSourceAPI(file){
  assert.equal(resultContext.window.AnyTourResultViewV1.version,entryApp.onDemand.version);
  assert(entry.includes(resultView.sha256.slice(0,12)));
  assert(entry.includes(entryApp.onDemand.version)&&result.includes(entryApp.onDemand.version));
- for(const name of ['createResultPanel','renderReadyResults','renderResultCards','renderHotelDetails','openFilters','renderGallery','resultModalRoute','anexApplicationReloadRecord','flightDateText','priceNote','offerActionLabel','cardPriceNote','roomLabel'])
+ assert(!entry.includes('result-view-v4.js'));
+ assert(entry.includes('Количество отелей появится вместе с результатами.'));
+ assert(!entry.includes('Ближайшая цена среди загруженных туров'));
+ assert(result.includes('Ближайшая цена среди загруженных туров'));
+ for(const name of ['updateMealCounts','renderMealInventory','renderBudgetInventory','minimumHotelOfferTotal',
+  'countMatchingHotels','matchingHotelPlan','countFacetOptions','facetCountPlan','createResultPanel','renderReadyResults','renderResultCards','renderHotelDetails','openFilters','renderGallery','resultModalRoute','anexApplicationReloadRecord','flightDateText','priceNote','offerActionLabel','cardPriceNote','roomLabel'])
   assert(entryApp.onDemand.moved.includes(name),name);
- for(const name of ['renderResults','renderResultHeadings','refreshResultPickerPreviews','openDates','mergeSearchResults','prepareSearchRun','bootRealData','openGuests'])
+ for(const name of ['openMeals','openBudget','updateBudgetPreview','updateMealPicker','renderResults','renderResultHeadings','refreshResultPickerPreviews','openDates','mergeSearchResults','prepareSearchRun','bootRealData','openGuests'])
   assert(!entryApp.onDemand.moved.includes(name),name);
  assert(entryApp.gzip<liveApp.gzip*.66,'keep initial controller at least a third smaller');
  // Keep the original result budget even though the view now carries the flight display.

@@ -2032,7 +2032,7 @@ dialog.hotel-details-dialog:has(.hotel-section-nav [data-target="hotel-rooms-hea
  .results-pristine-active #search .intro{margin-bottom:24px}
  .results-pristine-active #page-title{font-size:clamp(28px,2.5vw,36px);line-height:1.15;letter-spacing:-.035em}
  .results-pristine-active #search-form.search-box{padding:0;box-shadow:none}
- .results-pristine-active #search-form .form-price-note:not([id]){grid-column:1/-1;text-align:right}
+ .results-pristine-active #search-form .form-price-note:not([id]){grid-column:1/-1;justify-self:end}
 
  .search-section.search-collapsed>.wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;padding:12px 20px}
  .search-collapsed .applied-search{display:contents}

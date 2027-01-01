@@ -385,7 +385,7 @@ def build(args) -> dict:
                      compiled.get("publicCalendarReceipt")),
                     ("visual-search/entry-bootstrap-v1.js", "visual-search/public-bootstrap-v1.js", compiled.get("entryBootstrap")),
                     ("visual-search/entry-app-v1.js", "visual-search/app.js", compiled["entryApp"]),
-                    ("visual-search/result-view-v4.js", "visual-search/app.js", compiled["resultView"]),
+                    ("visual-search/result-view-v5.js", "visual-search/app.js", compiled["resultView"]),
                     ("visual-search/entry-styles-v1.css", "visual-search/styles.css", compiled["entryStyles"]),
                     ("visual-search/result-styles-v2.js", "visual-search/styles.css", compiled["resultStyles"]),
                     ("visual-search/tour-view-v4.js", "visual-search/app.js", compiled["tourView"]),

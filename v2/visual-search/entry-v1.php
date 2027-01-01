@@ -998,7 +998,7 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v4.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v5.js'], 'entryapp', $versions);
         if ($progressive) {
             foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
                 $url = v2_visual_search_public_asset_url($owner, $config, $versions);

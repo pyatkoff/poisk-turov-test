@@ -116,7 +116,7 @@ const legacyPickerSelectors = new Set([
   '.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'
 ]);
 
-const buttonFormStamp = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+const buttonFormStamp = '/* Search3 home d1fad7f9bbec35194f9f6c4d8b1781a63d5bfb7678c44f1153dd4f40d8acdf7f */\n';
 
 // The busy, server-rendered fields only use the InterHome subsets. Avoid
 // looking up the overlapping full family for each fallback size and weight.

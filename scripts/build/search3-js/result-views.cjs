@@ -34,6 +34,7 @@ const actions=[
  'calendarStripEntries','refreshSavedView','toggleFavorite',
  'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
  'syncDrawerViewport','syncPriceViewport','renderResultSummary',
+ 'updateMealCounts','renderMealInventory','renderBudgetInventory',
  ...selectedHelpers
 ];
 
@@ -291,7 +292,7 @@ function offerFunctions(source){
   'flightDateText','flightLabel','needsRefresh','offerActionLabel','refreshOfferActionLabel',
   'refreshOfferNotice','cachedPriceNote','priceNote','cardPriceNote','offerMetaNote',
   'roomLabel','ratingText','flightPairFor','offerGroupKey','sharedOfferNote',
-  'offerCountText','offerSearchContext','byId'
+  'offerCountText','offerSearchContext','byId','countMatchingHotels'
  ]);
  const tree=require('acorn').parse(source,{ecmaVersion:2022});
  const body=tree.body.at(-1).expression.callee.body.body;
@@ -550,7 +551,29 @@ function initialFormWork(code,home=false){
  }
  return code;
 }
+// The pickers stay interactive on an empty form. Their counts and price
+// suggestions need the result inventory. Before mount the action proxies
+// return undefined. The normal render refreshes any open picker on mount.
+function deferPickerInventory(code,replaceOnce){
+ const waiting="preview.textContent='Количество отелей появится вместе с результатами.';";
+ const meal=' const count=selectedCount??countMatchingHotels(model),complete=responseFor(state.search).phase===\'complete\';';
+ code=replaceOnce(code,meal,
+  ' if(!renderMealInventory(model,selectedCount,preview))'+waiting+
+  '\n}\nfunction renderMealInventory(model,selectedCount,preview){\n'+meal);
+ const mealEnd=" preview.classList.toggle('meal-preview-empty',count===0);";
+ code=replaceOnce(code,mealEnd,mealEnd+'\n return true;');
+ const budget=' const model={...appliedFilterModel(),filters:{...pickerFilters(),min,max}};';
+ const args='min,max,preview,recovery,apply,priceScope';
+ code=replaceOnce(code,budget,
+  ' if(!renderBudgetInventory('+args+'))'+waiting+
+  '\n}\nfunction renderBudgetInventory('+args+'){\n'+budget);
+ code=replaceOnce(code,"Количество появится по мере загрузки.';return;}",
+  "Количество появится по мере загрузки.';return true;}");
+ return replaceOnce(code,'recovery.hidden=false;\n }\n}\nfunction openBudget(',
+  'recovery.hidden=false;\n }\n return true;\n}\nfunction openBudget(');
+}
 async function splitResults({start,app,resultOwner=app,compact,partition,replaceOnce,hash,panel,flight}){
+ start=deferPickerInventory(start,replaceOnce);
  start=messengerViewport(viewportProjection(start),replaceOnce);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
@@ -576,7 +599,7 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
  const version=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('result-view-v4.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('result-view-v5.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=formHandoff(replaceOnce(fixedModalState(core),marker,controller));

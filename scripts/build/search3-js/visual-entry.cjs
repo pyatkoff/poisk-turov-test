@@ -417,10 +417,26 @@ function inactiveAndromeda({initial,bind}){
   // The selected factory still uses the original ANEX allowlist.
   .replace("]:provider==='andromeda'?[","]:false?[");
 }
+const publicConfigHash='28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284';
+// The reviewed PHP entry selects public-data only for the in-page search.
+// The two navigation-only forms have their own adapters. Keep their branches
+// on unknown templates, configs or post-partition sources.
+function searchDataProjection(split,liveBootstrap,config){
+ const source=inactiveAndromeda(split);
+ if(source===split.initial||!liveBootstrap||config?.source_sha256!==publicConfigHash)return source;
+ const start=source.indexOf('    const homeEntry='),end=source.indexOf("    if(root.V2_CONFIG?.search3PublicEntry==='live'",start);
+ assert(start>0&&end>start,'home content endpoint boundary changed');
+ const result=(source.slice(0,start)+source.slice(end))
+  .replace("(root.AnyTourPublicConfigV1.entry==='home'&&publicHomeForm()?'/':'/poisk-turov/')","'/poisk-turov/'")
+  .replace('const homeForm=publicHomeForm();','const homeForm=false;')
+  .replace('if(publicHomeForm()){','if(false){');
+ assert(!result.includes('publicHomeForm()')&&!result.includes('homeEntry'));
+ return result;
+}
 // Public config fixes both Andromeda URLs to null. Only this derivative is
 // tied to that config and the complete adapter. Keep the original API and
 // its skipped-source and expired-quote paths, including their async behavior.
-async function publicData(code,hashes,privateNames=[]){
+async function publicData(code,hashes,privateNames=[],liveBootstrap,config){
  const search="nativeEndpoint(root.V2_CONFIG&&root.V2_CONFIG.andromedaApi,'/_preview/search3-anex-candidate/api-andromeda-search3-preview.php')";
  const quote="nativeEndpoint(root.V2_CONFIG&&root.V2_CONFIG.andromedaQuoteApi,'/_preview/search3-anex-candidate/api-andromeda-quote-preview.php')";
  const continuation='const andromedaUrl=andromedaCan\n        ?'+search+'\n        :null;';
@@ -452,7 +468,7 @@ async function publicData(code,hashes,privateNames=[]){
  };
  // Keep the deferred identity computed from the same unprojected owner.
  // The served data and both controller headers always use actual bytes.
- const original=await emit(split.initial),projected=inactiveAndromeda(split);
+ const original=await emit(split.initial),projected=searchDataProjection(split,liveBootstrap,config);
  if(projected===split.initial)return {code:original,split};
  return {code:await emit(projected),split:{...split,viewOwner:hash(original)}};
 }
@@ -476,7 +492,7 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='b7509355fffe3ee98bee7c8e780978b77858d2db9e200fd0368fb9a018f4708a'
+ if(hash(entry)!=='010affd8309fef13d7cdcb15bf095e1314b08f7bbf4b14b5ca1acbd413bd3871'
    ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);
@@ -491,7 +507,7 @@ function publicBootstrap(source,entry){
 // the reviewed live pair and a config that sets formOnly on home/standalone.
 // Keep the URL mapper, history guards, analytics wait and lifecycle intact.
 async function directBootstrap(source,owner,config){
- if(!source||config?.source_sha256!=='28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284')return;
+ if(!source||config?.source_sha256!==publicConfigHash)return;
  const begin=source.indexOf(' const hints=script'),end=source.indexOf(' function reject(',begin);
  assert(begin>0&&end>begin,'home hints boundary changed');
  const input=(source.slice(0,begin)+source.slice(end))
@@ -563,7 +579,7 @@ async function build(root,{publicLive=false}={}){
  }
  const owner=files.find(f=>f.target==='prototype-search/data.js');
  const config=files.find(f=>f.target==='visual-search/public-config-v1.js');
- const {code:publicCode,split:adapter}=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings);
+ const {code:publicCode,split:adapter}=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings,liveBootstrap,config);
  const liveData={source:owner.source,source_sha256:owner.source_sha256,target:'visual-search/public-data-v1.js',
   sha256:hash(publicCode),served:Buffer.byteLength(publicCode),gzip:zlib.gzipSync(publicCode,{level:9}).length};
  assert(liveData.gzip<owner.gzip_after*.9,'public data must save at least 10%');
@@ -630,7 +646,7 @@ async function build(root,{publicLive=false}={}){
  const direct=await directBootstrap(liveBootstrap,bootstrapOwner,files.find(f=>f.target==='visual-search/public-config-v1.js'));
  const entryBootstrap=direct&&writeView('entry-bootstrap-v1.js',direct,bootstrapOwner);
  const entryApp=writeView('entry-app-v1.js',entry.app);
- const resultView=writeView('result-view-v4.js',entry.view);
+ const resultView=writeView('result-view-v5.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
  const tourView=writeView('tour-view-v4.js',view);
  liveApp.onDemand={target:tourView.target,version,moved,deferred};
@@ -684,5 +700,5 @@ async function build(root,{publicLive=false}={}){
  const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt,entryBootstrap};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap};
+module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap,publicData};
 if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

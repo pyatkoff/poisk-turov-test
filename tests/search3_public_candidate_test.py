@@ -266,9 +266,10 @@ class PublicCandidateTest(unittest.TestCase):
         self.assertLess(descriptor["gzip"], shared["gzip_after"] * 0.9)
         self.assertTrue((overlay / "result-styles-v2.js").is_file())
         self.assertFalse((overlay / "result-styles-v1.js").exists())
-        for stem in ("tour", "result"):
-            self.assertTrue((overlay / f"{stem}-view-v4.js").is_file())
-            self.assertFalse((overlay / f"{stem}-view-v3.js").exists())
+        for stem, version in (("tour", 4), ("result", 5)):
+            self.assertTrue((overlay / f"{stem}-view-v{version}.js").is_file())
+            for older in range(3, version):
+                self.assertFalse((overlay / f"{stem}-view-v{older}.js").exists())
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")
         self.assertEqual(manifest["profile"], {"schemaVersion": 1, "profile": "live", "scenario": "family"})
         self.assertFalse(manifest["deployable"])

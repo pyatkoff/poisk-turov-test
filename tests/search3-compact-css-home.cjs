@@ -87,7 +87,7 @@ assert.equal(compactFormDeclarations('@media(screen){' + earlier + later + '}'),
   '@media(screen){' + later + '}');
 const narrow = body => '@media(max-width:760px){' + body + '}';
 const field = '.search-field{display:flex;padding:5px}';
-const buttonSheet = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+const buttonSheet = '/* Search3 home d1fad7f9bbec35194f9f6c4d8b1781a63d5bfb7678c44f1153dd4f40d8acdf7f */\n';
 // Only the audited form can use a later group to eliminate earlier values.
 const packed = css => compactFormDeclarations(buttonSheet + css).slice(buttonSheet.length);
 const wide = '.one,.two,.three{width:44px}';
@@ -282,6 +282,9 @@ for (const selector of ['.hotel-detail-photos.photo-count-1', '.hotel-detail-pho
 }
 const critical = fs.readFileSync(path.join(root, 'visual-search/initial-form-v1.css'), 'utf8');
 assert.equal(compactFormDeclarations(critical), critical, 'initial form contains no redundant simple declarations');
+// An editing session can start before the first result is drawn. The price
+// caption must not stretch across the Cancel button in the same grid row.
+for (const sheet of [critical, full]) assert(sheet.includes('.results-pristine-active #search-form .form-price-note:not([id]){grid-column:1/-1;justify-self:end}'));
 const pins = [...critical.matchAll(/^\/\* Search3 ([a-f0-9]{12}) [a-f0-9]{12} [a-f0-9]{12} \*\/$/gm)];
 assert(pins.some(match => match[1] === hash(full).slice(0, 12))
   && pins.every(match => [hash(printed), hash(full)].some(pin => pin.startsWith(match[1]))),

@@ -61,17 +61,17 @@ for(const type of applications){
 for(const type of ['tour',...applications])assert(trace(projected,type).some(([node,key])=>node==='body'&&key==='append'));
 console.log('PASS form viewport, drawer, contact modes and scrolling prices on mobile and desktop');
 if(process.argv[2]){
- for(const name of ['public-app-v1','result-view-v4']){
+ for(const name of ['public-app-v1','result-view-v5']){
   const code=fs.readFileSync(path.resolve(process.argv[2],'visual-search',name+'.js'),'utf8');
   assert.doesNotMatch(code,/rehearsal-phone-hint|prototype-phone-error|\[name="phone"\]/,name);
   assert(code.includes('tour-scrolling-price')&&code.includes('--filter-viewport-height'),name);
  }
 
- for(const name of ['entry-app-v1','home-form-v1','search-form-v1','result-view-v4']){
+ for(const name of ['entry-app-v1','home-form-v1','search-form-v1','result-view-v5']){
   const code=fs.readFileSync(path.resolve(process.argv[2],'visual-search',name+'.js'),'utf8');
   assert(!code.includes('input[type="checkbox"][name="consent"]'),name+' cannot mount the phone form');
   for(const marker of ['--filter-viewport-height','application-scrolling-price'])
-   assert.equal(code.includes(marker),name==='result-view-v4',name+' '+marker);
+   assert.equal(code.includes(marker),name==='result-view-v5',name+' '+marker);
  }
  console.log('PASS viewport handlers emitted only in result view');
 }
