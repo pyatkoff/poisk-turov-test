@@ -195,7 +195,7 @@ function hpm2_recovery_args(array $scope,int $epoch,int $highest,int $freshEpoch
 }
 /** Short, connection-local timeout only for the additional recovery read.
  * Existing source transaction and its original bounds remain unchanged. */
-function hpm2_recovery_read(PDO $db,array $scope,int $epoch,int $highest,int $started):array {
+function hpm2_recovery_read(PDO $db,array $scope,int $epoch,int $highest,int $started,bool $expiredPrefix=true):array {
     $version=(string)$db->query('SELECT VERSION()')->fetchColumn();
     $maria=stripos($version,'MariaDB')!==false;
     $key=$maria?'max_statement_time':'max_execution_time';
@@ -207,7 +207,8 @@ function hpm2_recovery_read(PDO $db,array $scope,int $epoch,int $highest,int $st
     $db->exec('SET SESSION '.$key.'='.$format($short));
     try{
         $stmt=$db->prepare(hpm2_receipt_offer_sql(count($scope['tourvisorHotelIds'])));
-        $stmt->execute(hpm2_recovery_args($scope,$epoch,$highest,$started));
+        $args=$expiredPrefix?hpm2_recovery_args($scope,$epoch,$highest,$started):hpm2_receipt_offer_args($scope,$epoch,$highest);
+        hpm2_need($stmt->execute($args),'retry_read_failed');
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }finally{$db->exec('SET SESSION '.$key.'='.$format($prior));}
 }
@@ -221,15 +222,33 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
     $from=$d->modify('+1 day')->format('Y-m-d');
     $to=$d->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d');
     $entries=[];$ranked=[];$telemetry=['groups'=>0,'group_failures'=>[],'max_group_ms'=>0,'total_group_ms'=>0,'expired_rank1_recovered'=>0,'expired_prefix_attempted'=>0,'expired_prefix_recovered'=>0,'expired_prefix_no_fresh'=>0,'expired_prefix_read_failures'=>0,'expired_prefix_remaining'=>0];
-    foreach(array_chunk($ids,100) as $group){
+    // Rank independently per hotel. Limit the working set for window sorts.
+    // Retry only inside the same snapshot, using the original receipt bounds.
+    $pending=array_chunk($ids,25);
+    $budget=20;$until=null;
+    $telemetry+=['retry_reads'=>0,'retry_recovered'=>0];
+    $initial=count($pending);
+    for($i=0;$i<count($pending);++$i){
+        $group=$pending[$i];
+        $retry=$i>=$initial;
+        if($retry){
+            hpm2_need($db->inTransaction(),'source_snapshot_lost');
+            $until??=hrtime(true)+24000000000;
+            if(hrtime(true)>=$until)break;
+            ++$telemetry['retry_reads'];
+        }
         $clock=hrtime(true);$telemetry['groups']++;
         try {
             $query=['tourvisorHotelIds'=>$group,'departureId'=>1,'dateFrom'=>$from,'dateTo'=>$to];
             $scope=v2_hmp_request($query,$day);
             $started=time();
-            $stmt=$db->prepare(hpm2_receipt_offer_sql(count($group)));
-            $stmt->execute(hpm2_receipt_offer_args($scope,$epoch,$highest));
-            $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
+            if($retry){
+                $rows=hpm2_recovery_read($db,$scope,$epoch,$highest,$started,false);
+            }else{
+                $stmt=$db->prepare(hpm2_receipt_offer_sql(count($group)));
+                hpm2_need($stmt->execute(hpm2_receipt_offer_args($scope,$epoch,$highest)),'source_read_failed');
+                $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
+            }
             $payload=hpm2_statement_payload($scope,$rows,$dbNow,$started,time());
             $byHotel=[];
             foreach($payload['items'] as $item){$id=$item['tourvisorHotelId'];hpm2_need(!isset($byHotel[$id]),'duplicate_source_hotel');$byHotel[$id]=$item;}
@@ -244,10 +263,22 @@ function hpm2_build_entries(PDO $db,array $ids,int $epoch,int $highest,?array &$
                 unset($item['coverage'],$item['diagnostic']);
                 $ranked[$id]=['payload'=>$payload,'item'=>$item];
             }
+            if($retry)$telemetry['retry_recovered']+=count($group);
         }catch(Throwable $e){
+            // A full filesystem or lost snapshot is not a new price generation.
+            $driver=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+            if(in_array($driver,[1021,1114,2006,2013],true))throw $e;
+            hpm2_need($db->inTransaction(),'source_snapshot_lost');
             foreach($group as $id){unset($ranked[$id]);$entries[$id]=['state'=>'unread'];}
             $reason=in_array($e->getMessage(),['price_statement_clock_outside_read','price_statement_clock_mismatch','source_hotel_missing','duplicate_source_hotel'],true)?$e->getMessage():($e instanceof PDOException?'database_read_failed':'source_payload_failed');
             $telemetry['group_failures'][$reason]=($telemetry['group_failures'][$reason]??0)+1;
+            if(count($group)>1 && $budget>0){
+                foreach(array_chunk($group,count($group)>5?5:1) as $part){
+                    if(!$budget)break;
+                    $pending[]=$part;
+                    --$budget;
+                }
+            }
         }finally{
             $ms=(int)round((hrtime(true)-$clock)/1000000);
             $telemetry['max_group_ms']=max($telemetry['max_group_ms'],$ms);

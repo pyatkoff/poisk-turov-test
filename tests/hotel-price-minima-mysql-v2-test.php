@@ -44,6 +44,42 @@ $cut=time()-10;$high=100;$departure=gmdate('Y-m-d',time()+8*86400);$from=gmdate(
 foreach([[1,1,'t',100000,$cut-100],[2,1,'t',120000,$cut-30],[3,2,'r2',110000,$cut-50],[5,3,'future',1,$cut+1],[101,4,'late_commit',2,$cut-1]] as $r)$stmt->execute([$r[0],$departure,...array_slice($r,1)]);
 $q=$db->prepare(hpm2_receipt_offer_sql(1));$q->execute([106,1,$from,$to,$cut,$cut,$high]);
 yes(array_map('intval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'id'))===[3,2],'actual MySQL rank and cutoff');
+// Fail one hotel inside the production ranking query. Other reads use MySQL.
+class MinimaFaultStatement extends PDOStatement {
+    protected function __construct(){}
+    public static int $reject=109;
+    public static int $error=3024;
+    public function execute(?array $params=null):bool {
+        if($params && str_contains($this->queryString,'FROM tour_price_observations o FORCE INDEX')
+            && in_array(self::$reject,array_slice($params,0,-6),true)){
+            $error=new PDOException('fixture');
+            $error->errorInfo=['HY000',self::$error,'fixture'];
+            throw $error;
+        }
+        return parent::execute($params);
+    }
+}
+$fault=new PDO($dsn,'root','price-ci-only',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_STATEMENT_CLASS=>[MinimaFaultStatement::class,[]]]);
+$fault->exec("SET time_zone='+00:00'");
+$fault->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+$metrics=[];$isolated=hpm2_build_entries($fault,range(106,205),$cut,$high,$metrics);
+yes(count($isolated)===100 && $isolated[109]===['state'=>'unread'],'only failing ID stays unread');
+yes($isolated[106]['snapshot']['item']['offers'][0]['observationId']==='3','same bounds after split');
+yes(count(array_filter($isolated,fn($e)=>($e['state']??null)==='no_fresh_observation'))===98,'healthy neighbours preserved');
+yes($metrics['retry_reads']===10 && $metrics['retry_recovered']===24,'bounded retry accounting');
+yes($fault->inTransaction(),'single snapshot preserved');
+MinimaFaultStatement::$reject=0;
+$all=json_decode(file_get_contents(__DIR__.'/../v2/data/hotel-price-minima-roster-v2.json'),true)['all'];
+$complete=hpm2_build_entries($fault,$all,$cut,$high,$metrics);
+yes(count($complete)===1589 && $metrics['groups']===64 && !$metrics['retry_reads'],'healthy full roster');
+yes($complete[106]['snapshot']['item']['offers'][0]['observationId']==='3','same winner with narrow groups');
+MinimaFaultStatement::$reject=109;
+MinimaFaultStatement::$error=1114;
+bad(fn()=>hpm2_build_entries($fault,range(106,205),$cut,$high));
+$fault->rollBack();
+MinimaFaultStatement::$error=3024;
+bad(fn()=>hpm2_build_entries($fault,range(106,205),$cut,$high));
 
 // Boundary query keeps the original highwater/upper time and excludes the
 // expired exact observation AFTER exact-product dedupe. An older version of
