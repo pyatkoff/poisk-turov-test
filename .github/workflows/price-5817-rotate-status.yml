@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '25d9f4bf2446690de27a8a1b61d0c906f38fc269'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f414bc5b5ad0f4fa5f94e1341aee6a765b75450b'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -96,7 +96,7 @@ jobs:
                   $detached=($dirs[0]??'').'/detached';
                   if(count($dirs)===1&&is_file($detached)){
                       $start=filesize($detached);
-                      for($i=0;$i<42&&$start>0&&filesize($detached)===$start&&disk_free_space($home)<1500*1048576;$i++){
+                      for($i=0;$i<1&&$start>0&&filesize($detached)===$start&&disk_free_space($home)<1500*1048576;$i++){
                           sleep(5);clearstatcache();
                       }
                   }
@@ -107,14 +107,14 @@ jobs:
                   safe41($rc===0);
               }
               clearstatcache();
-              $remaining=0;$archived=0;$done=0;$epochs=0;
+              $sealed=0;$remaining=0;$archived=0;$done=0;$epochs=0;
               foreach(glob($jp.'.archives/epoch-*',GLOB_ONLYDIR) as $dir){
                   safe41(realpath($dir)===$dir);
-                  ++$epochs;
+                  ++$epochs;if(is_file($dir.'/verified-origin'))++$sealed;
                   if(is_file($dir.'/detached'))$remaining+=filesize($dir.'/detached');
                   if(is_file($dir.'/verified-archive'))++$done;
                   foreach(glob($dir.'/part-*.gz') as $f)$archived+=filesize($f);
               }
-              echo 'PRICE_DISK '.json_encode(['free_mib'=>(int)(disk_free_space($home)/1048576),'live_mib'=>(int)ceil(filesize($jp)/1048576),'remaining_mib'=>(int)ceil($remaining/1048576),'packed_mib'=>(int)ceil($archived/1048576),'epochs'=>$epochs,'verified'=>$done]).PHP_EOL;
+              echo 'PRICE_DISK '.json_encode(['free_mib'=>(int)(disk_free_space($home)/1048576),'live_mib'=>(int)ceil(filesize($jp)/1048576),'remaining_mib'=>(int)ceil($remaining/1048576),'packed_mib'=>(int)ceil($archived/1048576),'sealed'=>$sealed,'epochs'=>$epochs,'verified'=>$done]).PHP_EOL;
           }catch(Throwable $e){echo 'PRICE_INSTALL_FAILED '.(int)($e->getTrace()[0]["line"]??$e->getLine()).PHP_EOL;exit(2);}
           PHP
