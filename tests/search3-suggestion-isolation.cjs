@@ -27,7 +27,7 @@ async function check(home,enable,fullFirst){
   return {ok:true,json:async()=>({ok:true,...p,...(brief&&{view:'suggest',suggestionSets:{[thumb]:key}})})};
  };
  const name=home?'home-data-v1.js':'public-data-v1.js';
- vm.runInNewContext(fs.readFileSync(path.join(root,'visual-search',name),'utf8'),{window,fetch,URL,URLSearchParams,AbortController,DOMException,setTimeout,clearTimeout});
+ vm.runInNewContext(fs.readFileSync(path.join(home?root:process.argv[3]||root,'visual-search',name),'utf8'),{window,fetch,URL,URLSearchParams,AbortController,DOMException,setTimeout,clearTimeout});
  const api=window.AnyTourPrototypeData;
  api.catalog.countries.push({id:'4',tourvisorIds:['4'],name:'Турция'});
  let update;

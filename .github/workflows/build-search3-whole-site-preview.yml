@@ -181,21 +181,6 @@ jobs:
           build.write_text(json.dumps(profile, separators=(',', ':')) + '\n', encoding='utf-8')
           os.chmod(build, 0o644)
           PY
-          # Preserve the isolated family preview. Compile the separate public
-          # variants from the same raw inputs, never from a minified preview.
-          live="$RUNNER_TEMP/search3-live-build"
-          test ! -e "$live"
-          cp -a "$payload" "$live"
-          node scripts/build/search3-js/visual-entry.cjs "$live" --public-live
-          node tests/search3-visual-asset-size.cjs "$live"
-          node tests/search3-suggestion-isolation.cjs "$live"
-          stage="$payload/visual-search/live-artifacts"
-          test ! -e "$stage"
-          mkdir -p "$stage/visual-search"
-          cp "$live/search3-local-db-provider-v1.js" "$stage/"
-          for part in entry-app-v1.js entry-bootstrap-v1.js entry-styles-v1.css public-app-v1.js public-bootstrap-v1.js public-calendar-receipt-v1.js public-data-v1.js public-profiles-v1.js result-styles-v2.js; do
-            cp "$live/visual-search/$part" "$stage/visual-search/"
-          done
           node scripts/build/search3-js/visual-entry.cjs "$payload"
           node tests/search3-visual-asset-size.cjs "$payload"
 

@@ -5,6 +5,24 @@ const {parsed}=require('../scripts/build/search3-js/compact.cjs');
 const {compactFormDeclarations,printCSS,parsed:parsedCSS}=require('../scripts/build/search3-js/compact-css.cjs');
 const root=path.resolve(process.argv[2]||'v2'),manifest=JSON.parse(fs.readFileSync(path.join(root,'visual-search/asset-size.json')));
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+// The whole-site archive keeps the public variants outside the review graph.
+const overlay=path.join(root,'visual-search/live-artifacts');
+if(fs.existsSync(overlay)){
+ const expected=['search3-local-db-provider-v1.js',...['entry-app-v1.js','entry-bootstrap-v1.js','entry-styles-v1.css',
+  'public-app-v1.js','public-bootstrap-v1.js','public-calendar-receipt-v1.js','public-data-v1.js',
+  'public-profiles-v1.js','result-styles-v2.js'].map(name=>'visual-search/'+name)];
+ assert.deepEqual(fs.readdirSync(overlay,{recursive:true}).sort(),['visual-search',...expected].sort());
+ for(const file of expected){
+  const filename=path.join(overlay,file);
+  assert(fs.lstatSync(filename).isFile());
+  const code=fs.readFileSync(filename,'utf8');
+  if(file.endsWith('.js'))new vm.Script(code,{filename:file});
+  else parsedCSS(code);
+  if(!file.endsWith('bootstrap-v1.js')&&!file.startsWith('search3-local-'))
+   assert.match(code,/^\/\* Search3 [a-z]+ [a-f0-9]{64} /,file);
+ }
+ require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'search3-suggestion-isolation.cjs'),root,overlay],{stdio:'inherit'});
+}
 for(const file of manifest.files){
  const code=fs.readFileSync(path.join(root,file.target));assert.equal(hash(code),file.sha256,file.target+' exact served bytes');
  assert.equal(code.length,file.served);assert(file.served<=file.raw,'no raw growth');new vm.Script(code.toString(),{filename:file.target});

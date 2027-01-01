@@ -203,7 +203,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function projectLanding(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='2272c2745d09fa0fba4d0da364fc01ed359f9fe856efabddd79e3d663a54e266'
+ if(hash(code)!=='55dc715cb9bd9831ab258ba2edeac7d4bad18074ff64c6b8a811e960254eee9c'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  // On this pinned navigation-only controller every reachable write to
@@ -346,6 +346,12 @@ async function projectedAPI(code,{namespace,names,extra='',scope,hashes,privateN
   assert(input.includes('function publish(recheckedUnion){\n    if(!owner||!context||!activeSearch||!current(activeSearch))return;'),
    'profile refresh must be inert before a search');
   if(scope==='home'&&hashes.length===5){
+   // The pinned, navigation-only HOME adapter is never the receiver or
+   // the preview. Keep its exact HOME guards, omit unrelated fallback paths.
+   const begin=input.indexOf("    if(root.V2_CONFIG?.search3PublicEntry==='live'&&['/poisk-turov/'");
+   const end=input.indexOf('\n  }',begin);
+   assert(begin>0&&end>begin&&input.slice(0,begin).endsWith("    if(homeEntry)return '/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php';\n"));
+   input=input.slice(0,begin)+'    return null;'+input.slice(end);
    const pin=hashes[4];
    assert.match(pin,/^[a-f0-9]{64}$/);
    const url='/search3-canonical-profiles-v1.js?v='+pin.slice(0,12);
@@ -701,4 +707,34 @@ async function build(root,{publicLive=false}={}){
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
 module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap,publicData};
-if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});
+// A whole-site archive carries an isolated review plus the separate, pinned
+// public variants. Both use the same unminified owners. Review tags and
+// permissions stay untouched. Do not mix the two profiles in a single graph.
+async function compileSite(directory,publicLive){
+ const root=path.resolve(directory),profile=path.join(root,'visual-search/public-build.json');
+ if(!publicLive&&fs.existsSync(profile)){
+  const {schemaVersion,scenario,profile:mode}=JSON.parse(fs.readFileSync(profile,'utf8'));
+  if(schemaVersion===1&&scenario==='family'&&mode==='review'){
+   const output=path.join(root,'visual-search/live-artifacts');
+   assert(!fs.existsSync(output),'unexpected source of public derivatives');
+   const stage=fs.mkdtempSync(path.join(path.dirname(root),'.search3-public-'));
+   try{
+    fs.cpSync(root,stage,{recursive:true});
+    const live=await build(stage,{publicLive:true});
+    const variants=[live.entryApp,live.entryBootstrap,live.entryStyles,live.liveApp,live.publicCalendarReceipt,
+     live.liveData,live.publicProfiles,live.resultStyles,...live.files.filter(f=>f.projection)];
+    assert.equal(variants.length,10);
+    for(const {target,sha256}of variants){
+     const data=fs.readFileSync(path.join(stage,target));
+     assert.equal(hash(data),sha256);
+     const dest=path.resolve(output,target);
+     assert(dest.startsWith(output+path.sep)&&/\.(?:js|css)$/.test(target));
+     fs.mkdirSync(path.dirname(dest),{recursive:true});
+     fs.writeFileSync(dest,data,{flag:'wx'});
+    }
+   }finally{fs.rmSync(stage,{recursive:true,force:true});}
+  }
+ }
+ return build(root,{publicLive});
+}
+if(require.main===module)compileSite(process.argv[2]||'v2',process.argv[3]==='--public-live').then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

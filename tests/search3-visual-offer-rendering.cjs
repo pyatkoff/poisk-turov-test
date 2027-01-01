@@ -8,7 +8,7 @@ function contactLabels(source){
  const start=source.indexOf('function messengerContactOnly('),end=source.indexOf('function messengerReviewFixture(',start);
  return start>=0&&end>start?source.slice(start,end):'';
 }
-function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(start,end)+contactLabels(source)+offerOwner(source);}
+function owner(source){const start=source.indexOf('function terminalOfferQuote('),end=source.indexOf('function offerQuoteFailure(',start);assert(start>=0&&end>start);return (source.match(/^const unknownInfantCharge=.*$/m)?.[0]||'')+'\n'+source.slice(source.indexOf('function previewSet('),source.indexOf('const photoUrl='))+source.slice(start,end)+contactLabels(source)+offerOwner(source);}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const moneyFormat=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1});
 {
