@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f120e95ffdb6308310d8afab4cf728d45b2ce352'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '48f24669fb549261df9a0b881fd52e829efa08e7'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -327,7 +327,16 @@ jobs:
                 }
                 $groups[$kind]=($groups[$kind]??0)+1;
             }
-            return ['group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
+            $stages=[];
+            foreach(($j['telegram_ads']['pending']??[]) as $key=>$intent){
+                $stage=isset($intent['evidence'])?'evidence':'no_evidence';
+                if(isset($intent['registered']))$stage.='_registered';
+                if(isset($intent['checked']))$stage.='_checked';
+                if(isset($j['telegram_ads']['declined'][$key]))$stage.='_declined';
+                if(isset($j['telegram_ads']['unknown'][$key]))$stage.='_unknown';
+                $stages[$stage]=($stages[$stage]??0)+1;
+            }
+            return ['copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
                 'pending_age_unknown'=>$unknown,'recent_cycles'=>$history,'cursor_exact'=>true,'cursor_primary'=>count($j['telegram_pending']??[]),
                 'cursor_additional'=>count($j['telegram_ads']['pending']??[]),
                 'cursor_has_queues'=>is_array($j['telegram_pending']??null)&&is_array($j['telegram_ads']['pending']??null),
@@ -353,11 +362,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],$after)){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T01:45:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],$after)){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T01:45:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
