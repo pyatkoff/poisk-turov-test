@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '48f24669fb549261df9a0b881fd52e829efa08e7'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9c0e25c0a4a91e62d236aa14a610887a45080fc3'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -334,6 +334,23 @@ jobs:
                 if(isset($intent['checked']))$stage.='_checked';
                 if(isset($j['telegram_ads']['declined'][$key]))$stage.='_declined';
                 if(isset($j['telegram_ads']['unknown'][$key]))$stage.='_unknown';
+                if(sha($intent['evidence']??null)){
+                    $digest=$intent['evidence'];
+                    unset($intent['evidence'],$intent['registered'],$intent['checked'],$intent['recovered_event']);
+                    $file=$base.'/channel-post-operations/price-telegram-'.hash('sha256',json_encode($intent,JSON_THROW_ON_ERROR)).'.json';
+                    $stage.=(int)$key===104497?'_candidate':'_other';
+                    if(is_file($file)&&hash_equals($digest,hash('sha256',$raw=bytesOf($file,262144)))){
+                        $answer=json_decode($raw,true,64,JSON_THROW_ON_ERROR)[1]??[];
+                        $code=$answer['http']??null;
+                        $desc=$answer['data']['description']??'';
+                        if(($answer['transport_error']??true)!==false)$stage.='_transport';
+                        elseif($code===429)$stage.='_429';
+                        elseif($code===400&&$desc==='Bad Request: MESSAGE_ID_INVALID')$stage.='_invalid';
+                        elseif($code===400&&str_contains($desc,'not modified'))$stage.='_unchanged';
+                        elseif($code===200&&($answer['data']['ok']??null)===true)$stage.='_accepted';
+                        else $stage.='_other_response';
+                    }else $stage.='_missing_proof';
+                }
                 $stages[$stage]=($stages[$stage]??0)+1;
             }
             return ['copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
