@@ -166,3 +166,30 @@ test('picker export is offline, complete, immutable and keyed by exact URL',asyn
  assert.equal(fs.existsSync(next),false);
  assert.deepEqual(fs.readdirSync(root).sort(),['cache','out']);
 });
+
+test('the gallery map retains existing URLs and every added set has all four exact WebP sizes',async()=>{
+ const root=path.resolve(__dirname,'../v2/visual-search');
+ const name='hotel-covers-d901e14b9bf5.json',raw=fs.readFileSync(path.join(root,name));
+ assert.equal('hotel-covers-'+hash(raw).slice(0,12)+'.json',name);
+ const map=JSON.parse(raw),seen=new Set();
+ for(const [photo,key]of Object.entries(map)){
+  if(!key.startsWith('v:'))continue;
+  assert.match(photo,/^[1-9]\d?\/[\w-][\w.-]*$/);
+  assert.match(key,/^v:[a-f0-9]{32}$/);
+  const digest=key.slice(2),bytes=[];
+  for(const size of widths){
+   const buffer=fs.readFileSync(path.join(root,'hotel-'+digest+'-'+size+'.webp'));
+   const {format,width,height}=await sharp(buffer).metadata();
+   assert.equal(format,'webp');
+   assert(width>0&&width<=size&&height>0);
+   if(size<=128)assert.deepEqual([width,height],[size,size]);
+   bytes.push(buffer);
+  }
+  assert.equal(hash(Buffer.concat(bytes)).slice(0,32),digest);
+  seen.add(digest);
+  delete map[photo];
+ }
+ assert.equal(seen.size,26);
+ assert.equal(Object.keys(map).length,555);
+ assert.equal(hash(JSON.stringify(map)),'397995576ef55e881133676367daae8a0c058f302acb465f0fcaba386a171f83');
+});

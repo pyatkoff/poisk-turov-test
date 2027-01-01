@@ -111,19 +111,20 @@ const mealFieldText=meals=>meals.map(meal=>requestPlaceholder(meal)?'Уточн�
 const roomLabel=o=>requestPlaceholder(o?.room)?'Номер уточняется':data.stayLabel?.(o,'room')||o?.room||'Номер уточняется';
 const matchesMeal=(o,labels)=>!labels.length||(data.live?labels.some(label=>Number.isSafeInteger(mealNames[label])&&mealNames[label]===o.mealPlanId):labels.includes(o.meal));
 // Keep src as the original for gallery identity, manual navigation and failure recovery.
-function previewSet(url,cover=false){
+function previewSet(url,cover=false,markup=false){
+ // The gallery index prefixes new four-size variants with v:. Picker-only
+ // thumbnails live alongside them but must never become full-size covers.
  const small=!cover&&data.catalog?.suggestionSets?.get(url);
- if(typeof small==='string'&&/^[a-f0-9]{32}$/.test(small)){
-  const base='/visual-search/hotel-'+small+'-';
-  return base+'64.webp 1x, '+base+'128.webp 2x';
- }
- const key=data.catalog?.photoSets?.get(url);
- if(typeof key!=='string'||!/^[a-f0-9]{32}$/.test(key))return '';
- const base='/hotel-media-v1/'+key.slice(0,2)+'/'+key+'-';
- return base+(cover?384:64)+'.webp 1x, '+base+(cover?768:128)+'.webp 2x';
+ const key=typeof small==='string'&&/^[a-f0-9]{32}$/.test(small)?'v:'+small:data.catalog?.photoSets?.get(url);
+ if(typeof key!=='string'||!/^(?:v:)?[a-f0-9]{32}$/.test(key))return '';
+ const base=key.startsWith('v:')?'/visual-search/hotel-'+key.slice(2)+'-':'/hotel-media-v1/'+key.slice(0,2)+'/'+key+'-';
+ const set=base+(cover?384:64)+'.webp 1x, '+base+(cover?768:128)+'.webp 2x';
+ // Manual navigation writes srcset directly. Keep the comparison markup
+ // stable on redraw, where parseGeneratedRoot filters failed sets.
+ return cover&&!markup&&generatedRootBindings.failedSets?.has(window.devicePixelRatio+set)?'':set;
 }
 function previewAttribute(url,cover){
- const set=previewSet(url,cover);
+ const set=previewSet(url,cover,true);
  return set?' srcset="'+set+'"':'';
 }
 const photoUrl=(h,i=recoveredCover(h)?.index??0)=>h.photos[i]||visualResource('assets/photo-unavailable.svg');
@@ -279,7 +280,7 @@ function parseGeneratedRoot(markup,target=document.createElement('template')){
  // Strip a rejected variant only at insertion. Keep the comparison markup
  // unchanged so an identical update preserves the existing image and focus.
  const failed=generatedRootBindings.failedSets;
- target.innerHTML=failed?markup.replace(/ srcset="(\/hotel-media-v1\/[^"]+)"/g,(attr,set)=>failed.has(window.devicePixelRatio+set)?'':attr):markup;
+ target.innerHTML=failed?markup.replace(/ srcset="((?:\/hotel-media-v1\/|\/visual-search\/hotel-)[^"]+)"/g,(attr,set)=>failed.has(window.devicePixelRatio+set)?'':attr):markup;
  return target.content?.firstElementChild;
 }
 function paintGeneratedRoots(container,entries,sameScope=true,field='id'){

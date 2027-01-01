@@ -116,6 +116,13 @@ function v2_visual_search_ui_font(bool $home, bool $reuseForm = false): string
         && hash_file('sha256', $cyrillic) === '4712501d9db7d54d6f12d77da68fec4dfa4ea3590a24f9165387bbcc57d4cde0') {
         $ru = $face . 'src:url(/visual-search/assets/inter-home-ru-v1.woff2) format("woff2");'
             . 'unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}';
+        // The last matching face wins. Keep the full set for other Cyrillic text.
+        $first = __DIR__ . '/assets/inter-first-ru-v1.woff2';
+        if ($reuseForm && is_file($first) && !is_link($first) && is_readable($first)
+            && hash_file('sha256', $first) === 'b745f7abe7a09c067b8592d5f2d8b6cd560be60de6b74cdfb9a6da52f645445e') {
+            $ru .= $face . 'src:url(/visual-search/assets/inter-first-ru-v1.woff2) format("woff2");'
+                . 'unicode-range:U+0301,U+0401,U+0410-044F,U+0451,U+2116}';
+        }
     }
     // The form, Latin hotel names and the help text can share this face.
     // Keep the original range as fallback for rare symbols or a partial rollout.
@@ -139,7 +146,8 @@ function v2_visual_search_ui_font(bool $home, bool $reuseForm = false): string
 function v2_visual_search_mobile_fonts(string $font): array
 {
     $fonts = [];
-    foreach (['inter-home-ru-v1', 'inter-form-v1'] as $name) {
+    $ru = str_contains($font, 'url(/visual-search/assets/inter-first-ru-v1.woff2)') ? 'inter-first-ru-v1' : 'inter-home-ru-v1';
+    foreach ([$ru, 'inter-form-v1'] as $name) {
         $url = '/visual-search/assets/' . $name . '.woff2';
         if (str_contains($font, 'url(' . $url . ')')) {
             $fonts[] = '<link rel="preload" as="font" href="' . $url
@@ -897,9 +905,14 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
             // The public catalogue and application can be rolled back separately.
             if ($src === './public-bootstrap-v1.js' && $mode === 'public-live'
-                && ($config['publicBase'] ?? null) === '/poisk-turov/'
-                && is_file(__DIR__ . '/hotel-covers-397995576ef5.json') && !is_link(__DIR__ . '/hotel-covers-397995576ef5.json')) {
-                $attributes .= ' data-search3-covers="hotel-covers-397995576ef5.json"';
+                && ($config['publicBase'] ?? null) === '/poisk-turov/') {
+                // Older bootstrap versions understand only the first attribute.
+                foreach (['covers' => 'hotel-covers-397995576ef5.json', 'gallery' => 'hotel-covers-d901e14b9bf5.json'] as $kind => $map) {
+                    $file = __DIR__ . '/' . $map;
+                    if (is_file($file) && !is_link($file)) {
+                        $attributes .= ' data-search3-' . $kind . '="' . $map . '"';
+                    }
+                }
             }
             if ($src === './public-bootstrap-v1.js' && $handoffAssets) {
                 $attributes .= ' data-search3-handoff-prefetch="' . htmlspecialchars(implode(' ', $handoffAssets), ENT_QUOTES, 'UTF-8') . '"';

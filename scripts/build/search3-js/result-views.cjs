@@ -597,8 +597,14 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  start=replaceOnce(start,anchor,marker+'\n'+anchor);
  const {core,bind,args,moved}=await partition(start,actions,selectedHelpers);
  if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
- const version=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
+ // Gallery paths changed in the form, outside this lazy factory. Keep
+ // open tabs compatible only for this exact owner, bindings and arguments.
+ const identity=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
+ const gallery=identity==='1624ce641d7606602463f641b81b211dd448fad16b61fa15f0253f4a7a220991';
+ const version=gallery?'b30374b4507c93a71ab3270763eb3186b5075ac58d266d63740384c846be3260':identity;
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
+ if(gallery)require('node:assert/strict').equal(hash(view),'30026fd0c2a7c1dc9d5777f170b1d63cd5b5738d7649737fc7951b071c93f1bf',
+  'Review result-view-v5 before changing a deferred module used by open tabs');
  const url="visualResource('result-view-v5.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';

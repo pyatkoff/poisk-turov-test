@@ -55,7 +55,7 @@
   "acceptanceSupplierRequests": 0,
   "publicationStatus": "implementation-candidate-not-published",
   "adaptedFiles": {
-    "app.js": "ac62f63a8c25f30d424365ca03a497381d918d3823452dea2bb3da1c0fe0c6d8",
+    "app.js": "168e6ec536ecac8ce04592165351a3ef71987b2ac4dac3bc6b68af9b6137f744",
     "fixture-data.js": "e6bad8df0799a2dc70918c496805a606b730007e7e45b28ce264782724ec4007",
     "index.html": "96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996",
     "styles.css": "3f6173e2a8f9692b0620602795122c81a574bd02984b4c1187f509bf8017a172",
@@ -71,11 +71,11 @@
     "lead-runtime-v1.js": "9e0e9e4393b0b019c51616acb4aff20231c911cf7f0426b49a1e9b8624bfc065",
     "search-lifecycle-v1.js": "8fb5d00d59eab7fc320ba1c8a7272b191e08b3b2fe9e08f48f6987be095161f9",
     "recorded-data.js": "ffdcfb03e3cb977d2a3c14656101b01b80765dee85a571b789ab4b88a142cd02",
-    "entry-v1.php": "d8e50b26ddd807a6e7d8759bceb5343cad132ddd6ae8f3d9bf916ae3b9d2e1da",
+    "entry-v1.php": "9a002a441c23f7b07e3d794a0d725f56a25e43fbe0ba21932c6dbfbcf6b80772",
     "public-entry-v1.php": "6c4ec1466ad5322009071bd33662f205c1c0e96bfd9840ef77dfcc96ba750937",
     "public-url-v1.js": "21b726ea23db8d31d6522411182799b0741f7b929c7e795cc48134c6295d1b7e",
     "public-config-v1.js": "28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284",
-    "public-bootstrap-v1.js": "825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665",
+    "public-bootstrap-v1.js": "eed263fcb527d912db347d08fd2034a1743e96716aee6317c644fa24e75315a3",
     "public-analytics-v1.js": "2c1221018effe594df3f8407de8d1408fc5e2575aecbcf0108d187e0d90e3a63"
   },
   "quoteRecovery": {

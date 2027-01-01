@@ -252,13 +252,15 @@
  }
  if(cfg.search3PublicEntry==='live'&&live?.live===true){
   // Fetch the optional display map on intent only. Existing API hints win.
-  if(script?.dataset?.search3Covers==='hotel-covers-397995576ef5.json'){
+  const current='hotel-covers-d901e14b9bf5.json',previous='hotel-covers-397995576ef5.json';
+  const covers=script?.dataset?.search3Gallery===current?current:script?.dataset?.search3Covers===previous&&previous;
+  if(covers){
    const form=root.document.getElementById('search-form');
    // The app removes a failed srcset. Defer only the fallback of a picker
    // row that may already be closing, never a result cover or gallery.
    root.document.addEventListener('error',event=>{
     const img=event.target;
-    if(!img.matches?.('.destination-hotel-image[srcset^="/hotel-media-v1/"][src]'))return;
+    if(!img.matches?.('.destination-hotel-image[src]:is([srcset^="/hotel-media-v1/"],[srcset^="/visual-search/hotel-"])'))return;
     const url=img.src;
     img.removeAttribute('src');
     live.catalog.photoSets?.delete(url);
@@ -271,7 +273,7 @@
    const load=()=>{
     form?.removeEventListener('click',pick,true);
     form?.removeEventListener('submit',load,true);
-    root.fetch('/visual-search/hotel-covers-397995576ef5.json',{credentials:'omit',cache:'force-cache'})
+    root.fetch('/visual-search/'+covers,{credentials:'omit',cache:'force-cache'})
      .then(r=>r.ok?r.json():null).then(map=>{
       if(!map)return;
       const sets=live.catalog.photoSets??=new Map();

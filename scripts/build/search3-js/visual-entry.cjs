@@ -203,7 +203,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function projectLanding(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='55dc715cb9bd9831ab258ba2edeac7d4bad18074ff64c6b8a811e960254eee9c'
+ if(hash(code)!=='c4e568929462faf0889fcc5587fa874c1b4df418defbe4229d7ce26d5255e631'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  // On this pinned navigation-only controller every reachable write to
@@ -498,8 +498,8 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='d8e50b26ddd807a6e7d8759bceb5343cad132ddd6ae8f3d9bf916ae3b9d2e1da'
-   ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
+ if(hash(entry)!=='9a002a441c23f7b07e3d794a0d725f56a25e43fbe0ba21932c6dbfbcf6b80772'
+   ||hash(source)!=='eed263fcb527d912db347d08fd2034a1743e96716aee6317c644fa24e75315a3')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);
  assert(begin>0&&end>begin,'review handoff prefetch boundary changed');
@@ -517,14 +517,22 @@ async function directBootstrap(source,owner,config){
  const begin=source.indexOf(' const hints=script'),end=source.indexOf(' function reject(',begin);
  assert(begin>0&&end>begin,'home hints boundary changed');
  const input=(source.slice(0,begin)+source.slice(end))
-  .replace('const home=cfg.search3FormOnly===true;','const home=false;');
+  // A direct in-place search cannot navigate via the home form or
+  // switch to a review scenario. Keep conversion and auto-search guards.
+  .replace('const home=cfg.search3FormOnly===true;','const home=false;')
+  .replace('const leaving=same&&home&&homeQuery&&query===homeQuery;','const leaving=false;')
+  .replaceAll('cfg.search3FormOnly===true','false')
+  .replaceAll('cfg.search3FormOnly!==true','true')
+  .replaceAll("cfg.search3PublicEntry==='review'",'false')
+  .replace("cfg.search3PublicEntry==='live'?'live':cfg.search3ReviewScenario","'live'");
+ assert(!input.includes('search3ReviewScenario')||input.includes("if(false)output.set('scenario',cfg.search3ReviewScenario)"));
  const {code}=await terser.minify(input,{
   compress:{defaults:false,dead_code:true,unused:true,reduce_vars:true,evaluate:true,conditionals:true,
    join_vars:true,if_return:true,side_effects:true,passes:4},
   mangle:{properties:false},keep_fnames:retainedNames(owner.private_function_bindings),keep_classnames:true
  });
  parsed(code);
- for(const name of ['search3ResultHints','location.assign','Открываем поиск','Повторить переход'])
+ for(const name of ['search3ResultHints','search3ReviewScenario','search3FormOnly','location.assign','Открываем поиск','Повторить переход'])
   assert(!code.includes(name),'unexpected home navigation: '+name);
  for(const name of ['search3Covers','Ищем туры','takeRun','fromLegacy','navigating','AnyTourPublicAnalyticsV1'])
   assert(code.includes(name),'missing in-page bootstrap: '+name);

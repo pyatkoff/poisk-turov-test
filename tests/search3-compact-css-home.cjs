@@ -303,9 +303,13 @@ if (process.argv[2]) {
   for (const file of ['home-form-v1.js', 'search-form-v1.js', 'entry-app-v1.js']) {
     const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
     assert(!/field-control|search-secondary/.test(bundle), file + ': review generated picker controls');
-    for (const name of ['class="range"', 'best-tour-meta', 'search-status-compact', 'starting-price', 'verification-spin'])
+    for (const name of ['class="range"', '--tour-section-gap', 'best-tour-meta', 'search-status-compact', 'starting-price', 'verification-spin'])
       assert(!bundle.includes(name), file + ': review result-only CSS for ' + name);
   }
+  assert(full.includes(':root{--tour-section-gap:24px}') && !served.includes('--tour-section-gap'));
+  const spacing = ':root{--tour-section-gap:24px}';
+  assert(compactHomeCSS(tag(full) + spacing + '.x{gap:var(--tour-section-gap)}').includes(spacing));
+  assert(compactHomeCSS(tag('unknown') + spacing).includes(spacing));
   assert(served.startsWith(tag(full)));
   const oldHover = '.quick-stars button:hover{background:#f1f4ff;border-color:#9eace1}';
   assert(full.includes(oldHover) && !served.includes(oldHover));
