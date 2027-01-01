@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '8300ddb50d85c698039eba43b4d00802cb9dd9b3'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '68d91396355bf9c51f3bc4ac4219db705436f9c8'
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -169,6 +169,17 @@ jobs:
           clearstatcache(true,$backup);need(!file_exists($backup)&&!is_link($backup),'backup_exists');
           need(($writer['bundle']??null)===$actual['hook'],'writer_changed');
           need(($verifier['bundle']??null)===$actual['hook'],'verifier_changed');
+          if(!function_exists('stateOf')){
+          function stateOf(array $x):string{
+              $s=$x['state']??null;
+              return in_array($s,['published','published_report_incomplete','writer_or_verifier_busy','owner_policy_inactive','refused','verified','invalid_result','publisher_busy','failed'],true)?$s:'unavailable';
+          }
+          function why(array $w):string{
+              $s=$w['hook_error']??$w['reason']??'';
+              return in_array($s,['NATIVE_MAIN_CHANGED','NATIVE_SCOPE_CHANGED','NATIVE_SCOPE_LOCAL','NATIVE_HOOK','NATIVE_LOCAL_RELAY','NATIVE_AUTHORITY_OR_RESULT','NATIVE_RESULT_UNVERIFIED','hook_already_running','hook_ready_receipt_changed','hook_ready_pass_busy','ready_pass_source_expired','ready_pass_policy_expired','hook_journal_preparation_required','hook_runtime_changed_stop','NATIVE_AUTHORITY_OR_RESULT', 'NATIVE_AUTHORITY_RESOURCE', 'NATIVE_COUNTER_SHAPE', 'NATIVE_DELIVERY_SHAPE', 'NATIVE_FILE_DRIFT', 'NATIVE_FILE_IDENTITY', 'NATIVE_FILE_SIZE', 'NATIVE_HEARTBEAT_PATH', 'NATIVE_HOME', 'NATIVE_HOOK', 'NATIVE_LOCAL_RELAY', 'NATIVE_MAIN', 'NATIVE_MAIN_CHANGED', 'NATIVE_READY_REFUSED', 'NATIVE_RECEIPT_IDENTITY', 'NATIVE_RECEIPT_SHAPE', 'NATIVE_RESULT_SCOPE', 'NATIVE_RESULT_SHAPE', 'NATIVE_RESULT_UNVERIFIED', 'NATIVE_SCOPE_CHANGED', 'NATIVE_SCOPE_FILE', 'NATIVE_SCOPE_LOCAL', 'NATIVE_SCOPE_SHAPE', 'NATIVE_SCOPE_SIZE', 'READY_ARGUMENTS', 'READY_AUTHORITY_RESOURCE', 'READY_AUTHORITY_SIZE', 'READY_CONTEXT_INVALID', 'READY_MAIN_MOVED', 'READY_MODE_INVALID', 'READY_PIN_INVALID', 'READY_POLICY_DUPLICATE', 'READY_POLICY_INVALID', 'READY_POLICY_OWNER', 'READY_POLICY_RESOURCE_CONFLICT', 'READY_RESULT_SCOPE', 'READY_RESULT_SHAPE', 'READY_RESULT_UNVERIFIED', 'READY_VERIFY_NO_AUTHORITY', 'READY_VERIFY_REQUESTED_AUTHORITY', 'hook_already_running', 'hook_bot_root_unavailable', 'hook_failed_read_original_journal', 'hook_journal_changed_stop', 'hook_journal_identity_changed_stop', 'hook_journal_incomplete_stop', 'hook_journal_invalid_stop', 'hook_journal_operation_changed', 'hook_journal_preparation_required', 'hook_journal_read_failed', 'hook_journal_symlink', 'hook_journal_sync_failed', 'hook_journal_trailing_blank_stop', 'hook_journal_verification_context', 'hook_journal_verification_roster', 'hook_journal_verification_ticket', 'hook_journal_write_failed', 'hook_native_app_database_unavailable', 'hook_native_authority', 'hook_native_collector_busy', 'hook_native_conflicting_identity', 'hook_native_deadline_elapsed', 'hook_native_not_collected', 'hook_native_permit_changed_stop', 'hook_native_permit_expired_stop', 'hook_native_permit_input_invalid', 'hook_native_permit_invalid_stop', 'hook_native_permit_read_stop', 'hook_native_receipt_changed', 'hook_native_receipt_invalid', 'hook_native_receipt_path_invalid', 'hook_native_runtime_changed', 'hook_native_time_invalid', 'hook_native_vitrine_scope', 'hook_native_writer_start_elapsed', 'hook_publishing_surface_changed', 'hook_ready_argument_invalid', 'hook_ready_failed', 'hook_ready_native_identity_present', 'hook_ready_native_scope', 'hook_ready_public_renderer_required', 'hook_ready_receipt_changed', 'hook_ready_scope_changed', 'hook_runtime_changed', 'hook_runtime_changed_stop', 'hook_runtime_git_failed', 'hook_runtime_not_accepted_descendant', 'ready_pass_authority', 'ready_pass_changed', 'ready_pass_no_offers', 'ready_pass_original_window', 'ready_pass_pending_legacy', 'ready_pass_policy_expired', 'ready_pass_policy_invalid', 'ready_pass_previous', 'ready_pass_receipt', 'ready_pass_row', 'ready_pass_scope', 'ready_pass_source_expired', 'unknown', 'vitrine_absence_has_payload', 'vitrine_bad_hotel', 'vitrine_bad_offer', 'vitrine_bad_row', 'vitrine_generation', 'vitrine_head_expired', 'vitrine_head_unavailable', 'vitrine_no_usable_source', 'vitrine_not_single_minimum', 'vitrine_offer_identity_changed', 'vitrine_roster_mismatch', 'vitrine_roster_unavailable', 'vitrine_rows_unavailable', 'vitrine_store_unavailable', 'vitrine_unread_has_payload'],true)?$s:'unspecified';
+          }
+          }
+          if($attempt%6===0)echo 'PRICE_STATUS '.stateOf($writer).' '.why($writer).' '.stateOf($verifier).' '.why($verifier).' '.(int)($writer['hook_exit']??-1).PHP_EOL;
           need(($writer['state']??null)==='published'&&($verifier['state']??null)==='verified','cycle_running');
           foreach([$writer,$verifier] as $last){
                $ended=strtotime($last['finished_at']??'');
