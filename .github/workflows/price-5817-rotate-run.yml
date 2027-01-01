@@ -1,0 +1,108 @@
+name: PRICE 5817 rotate run
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-5817-rotate-run.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f2a23c86385d0f67aba4a8384d13ef4e0463b047'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: PRICE rotate run at exact predecessor
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          timeout -k 3s 1230s ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d memory_limit=384M -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          umask(0077);
+          function safe41(bool $ok):void{if(!$ok)throw new RuntimeException('check');}
+          function cronRead41():string {
+              exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);
+              safe41($rc===0&&count($lines)>0&&count($lines)<150);
+              return implode("\n",$lines)."\n";
+          }
+          function writeNew41(string $p,string $bytes):void{
+              if(!file_exists($p)){
+                  $tmp=$p.'.'.bin2hex(random_bytes(6));
+                  $f=fopen($tmp,'xb');safe41(is_resource($f));
+                  try{safe41(fwrite($f,$bytes)===strlen($bytes)&&fflush($f)&&fsync($f));}finally{fclose($f);}
+                  safe41(link($tmp,$p)&&unlink($tmp));
+              }
+              clearstatcache(true,$p);
+              safe41(realpath($p)===$p&&is_file($p)&&fileowner($p)===posix_geteuid()&&fileperms($p)===0100600&&lstat($p)['nlink']===1&&hash_file('sha256',$p)===hash('sha256',$bytes));
+              $d=fopen(dirname($p),'r');safe41(fsync($d));fclose($d);
+          }
+          try{
+              $home='/var/www/anytoour/data/hotel-price-monitor';
+              $path=$home.'/price-rotation-5817.php';
+              $before=$home.'/before-rotation-5817.cron';
+              $jp=dirname($home).'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              safe41(realpath($home)===$home&&is_writable($home)&&realpath($jp)===$jp);
+              $mode='run';
+              $sha='942de8d64241d4ba09c01e3cfcec13b66f3f066fde32b829e7b33085a384c058';
+              $entry="3-59/5 * * * * umask 077; /usr/bin/nice -n 10 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=384M ".$path." >/dev/null 2>&1\n";
+              if($mode==='status'&&!str_contains(cronRead41(),'price-rotation-5817')){
+                  $phase=file_exists($before.'.next')?'schedule_staged':(file_exists($path)?'worker_staged':(file_exists($before)?'backup_only':'not_staged'));
+                  echo 'PRICE_DISK '.json_encode(['phase'=>$phase,'free_mib'=>(int)(disk_free_space($home)/1048576)]).PHP_EOL;exit(0);
+              }
+              if($mode==='install'){
+                  $src=<<<'WORKER'
+          
+          WORKER;
+                  safe41(hash('sha256',$src)===$sha);
+                  for($i=0;$i<120&&disk_free_space($home)<=134217728;$i++){clearstatcache();sleep(3);}
+                  safe41(disk_free_space($home)>134217728);
+                  token_get_all($src,TOKEN_PARSE);
+                  $old=cronRead41();
+                  safe41(!str_contains($old,'price-rotation-5817')&&count(explode("\n",$old))===25);
+                  writeNew41($before,$old);
+                  writeNew41($path,$src);
+                  exec('/usr/bin/php -l '.escapeshellarg($path).' 2>/dev/null',$lint,$rc);safe41($rc===0);
+                  $next=$old.$entry;
+                  writeNew41($before.'.next',$next);
+                  safe41(cronRead41()===$old);
+                  exec('/usr/bin/crontab '.escapeshellarg($before.'.next').' 2>/dev/null',$ret,$rc);
+                  safe41($rc===0&&cronRead41()===$next);
+                  echo 'PRICE_ROTATION_SCHEDULED'.PHP_EOL;
+              }
+              safe41(realpath($path)===$path&&fileperms($path)===0100600&&hash_file('sha256',$path)===$sha&&substr_count(cronRead41(),$entry)===1);
+              if($mode==='run'){
+                  require $path;
+              }
+              clearstatcache();
+              $remaining=0;$archived=0;$done=0;$epochs=0;
+              foreach(glob($jp.'.archives/epoch-*',GLOB_ONLYDIR) as $dir){
+                  safe41(realpath($dir)===$dir);
+                  ++$epochs;
+                  if(is_file($dir.'/detached'))$remaining+=filesize($dir.'/detached');
+                  if(is_file($dir.'/verified-archive'))++$done;
+                  foreach(glob($dir.'/part-*.gz') as $f)$archived+=filesize($f);
+              }
+              echo 'PRICE_DISK '.json_encode(['free_mib'=>(int)(disk_free_space($home)/1048576),'live_mib'=>(int)ceil(filesize($jp)/1048576),'remaining_mib'=>(int)ceil($remaining/1048576),'packed_mib'=>(int)ceil($archived/1048576),'epochs'=>$epochs,'verified'=>$done]).PHP_EOL;
+          }catch(Throwable $e){echo 'PRICE_INSTALL_FAILED '.(int)($e->getTrace()[0]["line"]??$e->getLine()).PHP_EOL;exit(2);}
+          PHP
