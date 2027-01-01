@@ -362,7 +362,7 @@ esac
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
         expected = '14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a'
-        self.assertEqual(source.count('ref: 4883fdc78e0eccde4d8cfaa8dedb79fec03894b2'), 2)
+        self.assertEqual(source.count('ref: 1dc6058e2869701a710cb89f14b75b3d768d2e46'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
