@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '9d959be680ba1c185a94ba8a3f9fff90ca7e3042'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '25d9f4bf2446690de27a8a1b61d0c906f38fc269'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -91,6 +91,16 @@ jobs:
                   echo 'PRICE_ROTATION_SCHEDULED'.PHP_EOL;
               }
               safe41(realpath($path)===$path&&fileperms($path)===0100600&&hash_file('sha256',$path)===$sha&&substr_count(cronRead41(),$entry)===1);
+              if($mode==='status'){
+                  $dirs=glob($jp.'.archives/epoch-*',GLOB_ONLYDIR);
+                  $detached=($dirs[0]??'').'/detached';
+                  if(count($dirs)===1&&is_file($detached)){
+                      $start=filesize($detached);
+                      for($i=0;$i<42&&$start>0&&filesize($detached)===$start&&disk_free_space($home)<1500*1048576;$i++){
+                          sleep(5);clearstatcache();
+                      }
+                  }
+              }
               if($mode==='run'){
                   exec('/usr/bin/nice -n 10 /usr/bin/php -d memory_limit=384M -d display_errors=0 -d log_errors=0 '.escapeshellarg($path).' 2>/dev/null',$lines,$rc);
                   foreach($lines as $l)if(preg_match('/^PRICE_ROTATION(?:_FAILED)? [a-z0-9_{}":, ]+$/D',$l))echo $l.PHP_EOL;
