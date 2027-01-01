@@ -55,7 +55,7 @@
   "acceptanceSupplierRequests": 0,
   "publicationStatus": "implementation-candidate-not-published",
   "adaptedFiles": {
-    "app.js": "952a16c8b6fafbb8b7a5aed7089200b4a0454daf7cf4efadf7ebf8f470474a3c",
+    "app.js": "669c2e55ef045c9d0d14fe097b6a4e38e45e96760754054f3768ff3d92875a37",
     "fixture-data.js": "e6bad8df0799a2dc70918c496805a606b730007e7e45b28ce264782724ec4007",
     "index.html": "96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996",
     "styles.css": "3f6173e2a8f9692b0620602795122c81a574bd02984b4c1187f509bf8017a172",
@@ -71,7 +71,7 @@
     "lead-runtime-v1.js": "9e0e9e4393b0b019c51616acb4aff20231c911cf7f0426b49a1e9b8624bfc065",
     "search-lifecycle-v1.js": "8fb5d00d59eab7fc320ba1c8a7272b191e08b3b2fe9e08f48f6987be095161f9",
     "recorded-data.js": "ffdcfb03e3cb977d2a3c14656101b01b80765dee85a571b789ab4b88a142cd02",
-    "entry-v1.php": "010affd8309fef13d7cdcb15bf095e1314b08f7bbf4b14b5ca1acbd413bd3871",
+    "entry-v1.php": "d8e50b26ddd807a6e7d8759bceb5343cad132ddd6ae8f3d9bf916ae3b9d2e1da",
     "public-entry-v1.php": "6c4ec1466ad5322009071bd33662f205c1c0e96bfd9840ef77dfcc96ba750937",
     "public-url-v1.js": "21b726ea23db8d31d6522411182799b0741f7b929c7e795cc48134c6295d1b7e",
     "public-config-v1.js": "28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284",
@@ -359,7 +359,7 @@
     "sourceFiles": {
       "../prototype-search/messenger-context-v1.js": "ac7672792e133c84ef225fd757b242a818a62ab3e75bf13a0d1f552fe583e3c8",
       "../prototype-search/messenger-flow-v1.js": "18d52f878669185b41d335938755b684c5d470e48fe4ce8a71faefa33298e687",
-      "../prototype-search/data.js": "053dedf036cceaf6ed87075fa7fdaa10761d0e4aefe807c032fa3e10bf8d966c",
+      "../prototype-search/data.js": "75c997472720716cb9bd114ed1f10db40867ea93eb7c91c75406db7f287d1030",
       "../prototype-search/config.js": "90b5776650c3c6f72fcc523633bb6432cacd4109b1dc84678ebc1c47b809b3d3"
     },
     "entryOptIn": "NEXT live index.php data-search3-messenger=enabled only; no query or global default",

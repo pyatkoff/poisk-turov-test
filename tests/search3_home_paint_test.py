@@ -136,7 +136,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(asset, self.site.render()[0])
 
     @patch.dict(os.environ, {"HTTP_REFERER": "https://anytoour.ru/", "HTTP_SEC_FETCH_SITE": "same-origin"})
-    def test_handoff_reuses_only_verified_home_icon(self):
+    def test_all_search_entries_reuse_only_verified_home_icon(self):
         source = public.ROOT / "v2"
         svg, endpoint = self.site.root / "favicon.svg", self.site.root / "favicon.php"
         png = self.site.visual / "assets/favicon.png"
@@ -152,10 +152,10 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(icons(), [original])
         endpoint.write_bytes((source / "favicon.php").read_bytes())
         self.assertEqual(icons(), [expected])
-        self.assertEqual(icons(""), [original])
-        self.assertEqual(icons("country=4"), [original])
+        self.assertEqual(icons(""), [expected])
+        self.assertEqual(icons("country=4"), [expected])
         with patch.dict(os.environ, {"HTTP_SEC_FETCH_SITE": "cross-site"}):
-            self.assertEqual(icons(), [original])
+            self.assertEqual(icons(), [expected])
         root_png = self.site.root / "favicon.png"
         root_png.write_bytes(b"partial")
         self.assertEqual(icons(), [original])

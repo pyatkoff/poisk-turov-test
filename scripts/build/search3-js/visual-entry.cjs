@@ -203,7 +203,7 @@ function formLoaderHints(code){
 // the markup or the set of icons injected by PHP changes.
 function projectLanding(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='e76cb99213fb203446187e13eb981856c5ac68043bb63859dae255fd39b33950'
+ if(hash(code)!=='2272c2745d09fa0fba4d0da364fc01ed359f9fe856efabddd79e3d663a54e266'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
  // On this pinned navigation-only controller every reachable write to
@@ -397,7 +397,7 @@ function homeSheet(code){
 // adapter version (hash of the deferred factory, arguments and methods).
 // Unknown owners keep the original compiler, including all diagnostics.
 function inactiveAndromeda({initial,bind}){
- if(hash(initial)!=='943120c292dc91ea2a03eace3eefca231cb365e21651aa2a34d3fb5416f36380')return initial;
+ if(hash(initial)!=='1cb5dfbccd748494f2f998612ffc6b7bb048ce1307270fefa34a1bba1b9763b3')return initial;
  assert(initial.includes('async function enrichAndromeda(run,p){\n    const url=null;\n    if(!url||!current(run))'));
  assert(initial.includes('const base=andromedaQuoteRequest(o);\n    const url=null;\n    if(!base||!url)throw'));
  assert.deepEqual(bind.match(/safeQuoteFailureReason\([^)]*\)/g),["safeQuoteFailureReason('anex',payload?.data?.reason)"]);
@@ -492,7 +492,7 @@ function publicLocalProvider(source){
 // Keep the live interaction hints, including saveData and the trusted-click
 // guard. Unknown templates and bootstrap revisions retain both paths.
 function publicBootstrap(source,entry){
- if(hash(entry)!=='010affd8309fef13d7cdcb15bf095e1314b08f7bbf4b14b5ca1acbd413bd3871'
+ if(hash(entry)!=='d8e50b26ddd807a6e7d8759bceb5343cad132ddd6ae8f3d9bf916ae3b9d2e1da'
    ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
  const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
  const end=source.indexOf('\n }\n function reject(',begin);

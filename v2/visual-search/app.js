@@ -112,6 +112,11 @@ const roomLabel=o=>requestPlaceholder(o?.room)?'Номер уточняется'
 const matchesMeal=(o,labels)=>!labels.length||(data.live?labels.some(label=>Number.isSafeInteger(mealNames[label])&&mealNames[label]===o.mealPlanId):labels.includes(o.meal));
 // Keep src as the original for gallery identity, manual navigation and failure recovery.
 function previewSet(url,cover=false){
+ const small=!cover&&data.catalog?.suggestionSets?.get(url);
+ if(typeof small==='string'&&/^[a-f0-9]{32}$/.test(small)){
+  const base='/visual-search/hotel-'+small+'-';
+  return base+'64.webp 1x, '+base+'128.webp 2x';
+ }
  const key=data.catalog?.photoSets?.get(url);
  if(typeof key!=='string'||!/^[a-f0-9]{32}$/.test(key))return '';
  const base='/hotel-media-v1/'+key.slice(0,2)+'/'+key+'-';
@@ -3687,7 +3692,7 @@ function offerDetailFooterHTML(o,footerAction,footerStatus,showCostDetails=false
 }
 function isAnexMinimum(o){return o?.provider==='anex'&&o.raw?.anexKind==='group_minimum';}
 function listingPriceText(o,total=o.total){return (isAnexMinimum(o)?'от ':'')+money(total);}
-function tourHeroHTML(h,compact=false){return `<div class="tour-hero">${h.photos?.length?`<img src="${esc(photoUrl(h))}" alt="Фото ${esc(h.name)}"><div class="tour-photo-missing" role="status" aria-label="Фото не загрузилось" hidden>${icon('image')}<span>Сбой загрузки</span></div>`:`<div class="tour-photo-missing">${icon('image')}<span>Нет фото</span></div>`}<div>${compact?'':`<h3>${esc(h.name)}</h3>`}<div class="tour-hotel-location">${hotelStarsHTML(h)}<p>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</p></div></div></div>`;}
+function tourHeroHTML(h,compact=false){return `<div class="tour-hero">${h.photos?.length?`<img${previewAttribute(photoUrl(h),true)} src="${esc(photoUrl(h))}" alt="Фото ${esc(h.name)}"><div class="tour-photo-missing" role="status" aria-label="Фото не загрузилось" hidden>${icon('image')}<span>Сбой загрузки</span></div>`:`<div class="tour-photo-missing">${icon('image')}<span>Нет фото</span></div>`}<div>${compact?'':`<h3>${esc(h.name)}</h3>`}<div class="tour-hotel-location">${hotelStarsHTML(h)}<p>${esc(h.resort)}, ${esc(countryNames[h.country]||'')}</p></div></div></div>`;}
 function providerTourBodyHTML(o,h,flights,price,flightEditing=false,budgetWarning='',unconfirmed=false,priceInFooter=false){
  const changed=price===null||priceInFooter?'':quotePriceChangeHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:false},false,price,false,budgetWarning);
  if(flightEditing)return (budgetWarning?`<p class="quote-price-change compact" role="status">${budgetWarning}</p>`:'')+offerDetailBodyHTML({...o,quoteListingTotal:o.total,total:price,loading:false,quoteError:'',pricePending:price===null},h,false,false,'',true,`<section class="tour-section flight-summary"><h3 class="tour-section-heading">${icon('plane')} Варианты перелёта</h3>${flights}</section>`,price);
@@ -5753,7 +5758,8 @@ if(!homeFormOnly)document.addEventListener('load',event=>{const img=event.target
 document.addEventListener('error',event=>{
  const img=event.target;
  if(img.tagName!=='IMG'||!img.isConnected)return;
- if(img.hasAttribute('srcset')&&img.srcset.startsWith('/hotel-media-v1/')){
+ if(img.hasAttribute('srcset')&&(img.srcset.startsWith('/hotel-media-v1/')||img.srcset.startsWith('/visual-search/hotel-'))){
+  if(img.srcset.startsWith('/visual-search/hotel-'))data.catalog.suggestionSets?.delete(img.dataset.original||img.src);
   // Try the original once before normal cover recovery or a missing-photo label.
   const restore=()=>img.removeAttribute('srcset');
   // Picker images can fail before the lazy result module has mounted.

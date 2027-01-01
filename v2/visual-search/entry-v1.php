@@ -864,6 +864,11 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $json = json_encode($config, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 $attributes = ' data-search3-public-config="' . htmlspecialchars($json, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
+            // Advertise the small reader only on the two live form routes.
+            if ($mode === 'public-live' && $src === './public-config-v1.js'
+                && is_file(__DIR__ . '/hotel-suggestions-v1.php')) {
+                $attributes .= ' data-search3-suggestions="1"';
+            }
             if ($receive && $src === './public-config-v1.js') {
                 // A stale client only understands "1". Use a distinct marker for
                 // sites with the ordinary city, country and meal readers.
@@ -1042,9 +1047,9 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // Reuse the landing font across the document change. Only uncached
         // result pages vary by this hint. Keep cold deep links on one Latin face.
         $fromHome = ($receive ?? false) && $homeReferrer;
-        // The landing page already requested the site PNG, versioned by its
+        // Use the same URL on all entries for the site PNG, versioned by its
         // source SVG. Keep the standalone icon on mixed or partial installs.
-        if ($fromHome && function_exists('v2_render_site_favicon')) {
+        if (function_exists('v2_render_site_favicon')) {
             $svg = dirname(__DIR__) . '/favicon.svg';
             $png = dirname(__DIR__) . '/favicon.png';
             $source = '7cdf815174602ef786023e670064fdeb24a61378d97e6581e476c5eefe03d595';
