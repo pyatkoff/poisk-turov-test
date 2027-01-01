@@ -263,6 +263,24 @@ hmp_check(v2_hmp_coverage([$attempt],$small,212,'2026-11-12 09:00:00',false)['se
     'coverage retains its existing 24h boundary independently of the 36h observation window');
 hmp_check(!v2_hmp_coverage([$attempt],$small,212,'2026-11-11 10:00:00',true)['searchWindowsComplete'],'truncated read cannot claim completion');
 $attempt['status']='empty';hmp_check(v2_hmp_coverage([$attempt],$small,212,'2026-11-11 10:00:00',false)['searchWindowsComplete'],'empty completed search not missing data');
+// Decide the latest attempt before distributing it to hotels. A newer
+// attempt can shrink its hotel set. Repeated integers count once, strings never do.
+$batchScope = array_replace($small, ['tourvisorHotelIds'=>[212,325,999]]);
+$batchAttempts = [
+    array_replace($failed, ['hotel_ids_json'=>'[325,325,"999"]']),
+    $attempt,
+    array_replace($attempt, ['target_key'=>'monthly:other','hotel_ids_json'=>'[212,212,"999",999.0]', 'date_to'=>'2026-11-13']),
+    array_replace($attempt, ['target_key'=>'monthly:last','hotel_ids_json'=>'[212,325]', 'date_from'=>'2026-11-13']),
+    array_replace($attempt, ['target_key'=>'monthly:broken','hotel_ids_json'=>'{']),
+];
+$coverage = v2_hmp_coverage_batch($batchAttempts, $batchScope, '2026-11-11 10:00:00', true);
+hmp_check($coverage[212]['completedWindowDays']===3 && $coverage[212]['attemptStates']['empty']===2
+    && !$coverage[212]['searchWindowsComplete'], 'overlapping days counted once, truncated remains partial');
+hmp_check($coverage[325]['completedWindowDays']===2 && $coverage[325]['attemptStates']['failure']===1
+    && $coverage[325]['attemptStates']['empty']===1, 'failure supersedes older batch across hotels');
+hmp_check($coverage[999]['unknownDays']===3 && array_sum($coverage[999]['attemptStates'])===0, 'strict hotel IDs');
+$batchPayload = v2_hmp_payload($batchScope, [], $batchAttempts, '2026-11-11 10:00:00', '2026-11-11T10:00:00Z', true);
+hmp_check(array_column($batchPayload['items'],'coverage','tourvisorHotelId')===$coverage, 'preserve coverage by hotel in payload');
 if(in_array('--contract-json',$argv,true)){
     echo json_encode(v2_hmp_payload($scope,$rows,[$attempt],'2026-11-11 10:00:00','2026-11-11T10:00:00Z',false),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
 }else echo "HOTEL_MONITOR_PRICES_OK exact_products=1 retained_only=1 typed_ids=1 honest_coverage=1 fuel_not_added=1 canonical_meals=1 observation_36h=1 strict_boundary=1 snapshot_ttl_15m=1 coverage_24h=1\n";
