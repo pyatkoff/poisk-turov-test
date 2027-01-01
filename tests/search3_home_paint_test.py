@@ -330,6 +330,12 @@ class HomePaintTest(unittest.TestCase):
             headers = f"$_SERVER['HTTP_SEC_FETCH_SITE']='{site}';$_SERVER['HTTP_REFERER']='{ref}';"
             with patch.object(public, "BOOT", headers + public.BOOT):
                 self.assertIn(url(loader), search())
+                receiver = search("searched=1")
+                hints = links(receiver, rel="preload", **{"as": "script"})
+                self.assertEqual(hints, [url(full), url(data)] if loader == shared else [])
+                for hint in hints:
+                    self.assertEqual(public.Page(receiver).scripts.count(hint), 1)
+                self.assertNotIn(url(full), links(search("country=4"), rel="preload"))
         for query in ("searched=1", "country=4", "utm_campaign=test"):
             self.assertIn(url(shared), search(query))
             self.assertNotIn(direct.name, search(query))
@@ -543,6 +549,18 @@ class HomePaintTest(unittest.TestCase):
         self.assertIn("/visual-search/home-data-v1.js?", lazy)
         self.assertNotIn("/search3-canonical-profiles-v1.js?", lazy)
         self.assertIn("/search3-canonical-profiles-v1.js?", self.home("origin=1", "/?origin=1"))
+        # Only the navigation-aware form paired with its exact data owner
+        # can omit the full lifecycle during an upgrade or rollback.
+        script = "/prototype-search/search-lifecycle-v1.js?"
+        self.assertIn(script, lazy)
+        saved = form.read_bytes()
+        form.write_bytes(saved.replace(b"'use strict';", b"/* Search3 navigation */\n'use strict';"))
+        self.assertIn(script, self.home())
+        stamp(catalog, data, form, lifecycle, bridge, profiles)
+        self.assertNotIn(script, self.home())
+        self.assertIn(script, self.home("origin=1", "/?origin=1"))
+        form.write_bytes(saved)
+        stamp(catalog, data, form, lifecycle, bridge, profiles)
         # These are inert versions for a deliberate picker click. The
         # default form does not load either results file as a dependency.
         target = self.site.visual / "public-data-v1.js"

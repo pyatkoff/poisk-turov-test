@@ -329,6 +329,15 @@ if (process.argv[2]) {
   assert.match(template, /class="search-actions"><button type="submit" class="primary search-submit"/);
   for (const name of ['search-box', 'search-field', 'field-button', 'quick-field', 'search-submit'])
     assert(!markup.replace(/<form id="search-form"[^]*?<\/form>/, '').includes(name));
+  const back = '[data-action="return-to-results"]';
+  assert(!template.includes(back.slice(1, -1)));
+  for (const selector of ['#modal #modal-footer>' + back, '#modal #modal-footer:has(>' + back + ')']) {
+    assert(full.includes(selector) && !served.includes(selector));
+    const rule = selector + '{min-height:48px}';
+    assert(compactHomeCSS(tag('other') + rule).includes(rule));
+  }
+  const both = '#modal #modal-footer:has(>' + back + ',.picker-apply){display:grid}';
+  assert(compactHomeCSS(tag(full) + both).includes(both));
   const divider = '.search-field:nth-child(4){border-right:1px solid var(--line)}';
   assert(full.includes(divider) && !served.includes(divider));
   assert(served.includes('#search-form .search-field:hover{border-color:var(--brand);background:#f0f4ff}'));
