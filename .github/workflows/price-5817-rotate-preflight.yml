@@ -1,0 +1,400 @@
+name: PRICE 5817 rotate preflight
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-5817-rotate-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '26bd05e80fdb496adc716769c955df7386e1267c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: PRICE rotate preflight at exact predecessor
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          timeout -k 3s 1230s ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d memory_limit=384M -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          umask(0077);
+          function safe41(bool $ok):void{if(!$ok)throw new RuntimeException('check');}
+          function load41():array{
+              $base='/var/www/anytoour/data';
+              $jp=$base.'/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              $hook=$base.'/www/anytoour.ru/data/monitor-price-hook.php';
+              $home=$base.'/hotel-price-monitor';
+              $bundle='20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783';
+              safe41(PHP_SAPI==='cli'&&realpath($hook)===$hook&&is_file($hook)&&realpath($home)===$home&&realpath($jp)===$jp);
+              $raw=file_get_contents($hook,false,null,0,2000000);
+              safe41(hash('sha256',$raw)===$bundle&&hash('sha256',substr($raw,0,1046711))==='8b03b661d5b793fa9c2eab6876a70b84f6b2a01f476ff94e313c2cfb8854674c');
+              eval(substr($raw,5,1046711-5));
+              return [$jp,$bundle,$home];
+          }
+          
+          /** Work exclusively on a detached, immutable generation. No current journal path. */
+          final class PriceArchive {
+              private const SIZE=16777216;
+              static function need(bool $ok):void { if(!$ok)throw new RuntimeException('price_archive_refused'); }
+              static function privatePath(string $p,bool $dir=false):array {
+                  clearstatcache(true,$p);$s=lstat($p);
+                  self::need(is_array($s)&&realpath($p)===$p&&$s['uid']===posix_geteuid()
+                      &&$s['mode']===($dir?0040700:0100600)&&($dir||$s['nlink']===1));
+                  return $s;
+              }
+              static function syncDir(string $dir):void {
+                  $h=fopen($dir,'r');self::need(is_resource($h));
+                  try{self::need(fsync($h));}finally{fclose($h);}
+              }
+              static function put(string $path,string $data):void {
+                  self::privatePath(dirname($path),true);
+                  if(!file_exists($path)){
+                      $temp=$path.'.'.bin2hex(random_bytes(6)).'.partial';
+                      $h=fopen($temp,'xb');self::need(is_resource($h));
+                      try{self::need(chmod($temp,0600)&&fwrite($h,$data)===strlen($data)&&fflush($h)&&fsync($h));}
+                      finally{fclose($h);}
+                      self::need(link($temp,$path)&&unlink($temp));
+                  }
+                  self::need(self::privatePath($path)['size']===strlen($data)&&file_get_contents($path)===$data);
+                  self::syncDir(dirname($path));
+              }
+              private static function readPart(string $dir,int $offset,int $n):string {
+                  $p=$dir.'/part-'.$offset.'.gz';
+                  $s=self::privatePath($p);self::need($s['size']>0&&$s['size']<self::SIZE+65536);
+                  $raw=gzdecode(file_get_contents($p),$n+1);
+                  self::need(is_string($raw)&&strlen($raw)===$n);
+                  return $raw;
+              }
+              /** Called with an authenticated manifest, never a caller-selected live file.
+               * Each suffix is gzip-compressed, synced, read back and decompressed before
+               * only its identical source range is reclaimed. Resume from the current EOF.
+               * On interruption, a durable part may overlap the unshortened raw file. */
+              static function pack(string $dir,int $size,string $sha,int $maxParts=8):array {
+                  self::privatePath($dir,true);
+                  self::need($size>0&&preg_match('/\A[a-f0-9]{64}\z/D',$sha)===1&&basename($dir)==='epoch-'.$sha&&$maxParts>0);
+                  $p=$dir.'/detached';$seal=$dir.'/verified-origin';$done=$dir.'/verified-archive';
+                  $s=self::privatePath($p);
+                  $h=fopen($p,'r+b');self::need(is_resource($h));
+                  try{
+                      self::need(flock($h,LOCK_EX|LOCK_NB));
+                      $s=self::privatePath($p);$o=fstat($h);
+                      self::need($s['ino']===$o['ino']&&$s['dev']===$o['dev']&&$s['size']<=$size);
+                      $identity=implode(':',[$s['dev'],$s['ino'],$size,$sha]);
+                      if(!file_exists($seal)){
+                          self::need($s['size']===$size&&hash_file('sha256',$p)===$sha);
+                          self::put($seal,$identity);
+                      }
+                      self::need(self::privatePath($seal)['size']===strlen($identity)&&file_get_contents($seal)===$identity);
+                      $end=$s['size'];
+                      self::need($end===$size||$end%self::SIZE===0);
+                      if($end<$size)self::readPart($dir,$end,min($size-$end,self::SIZE));
+                      $count=0;
+                      while($end>0&&$count<$maxParts){
+                          self::need(disk_free_space($dir)>128*1024*1024);
+                          $off=intdiv($end-1,self::SIZE)*self::SIZE;
+                          $n=$end-$off;
+                          self::need(fseek($h,$off)===0);
+                          $raw=stream_get_contents($h,$n);
+                          self::need(is_string($raw)&&strlen($raw)===$n);
+                          $part=$dir.'/part-'.$off.'.gz';
+                          if(!file_exists($part)){
+                              $z=gzencode($raw,1);self::need(is_string($z));
+                              self::put($part,$z);unset($z);
+                          }
+                          self::need(self::readPart($dir,$off,$n)===$raw);unset($raw);
+                          self::syncDir($dir);
+                          $cur=self::privatePath($p);
+                          self::need($cur['dev']===$s['dev']&&$cur['ino']===$s['ino']&&$cur['size']===$end);
+                          self::need(ftruncate($h,$off)&&fflush($h)&&fsync($h)&&fstat($h)['size']===$off);
+                          $end=$off;++$count;
+                      }
+                      if($end===0){
+                          if(!file_exists($done)){
+                              self::restore($dir,$size,$sha);
+                              self::put($done,$identity);
+                          }
+                          self::need(self::privatePath($done)['size']===strlen($identity)&&file_get_contents($done)===$identity);
+                      }
+                      return ['remaining'=>$end,'parts'=>$count,'complete'=>$end===0];
+                  }finally{fclose($h);}
+              }
+              /** Restore into an empty staging file only. Never activate without the final digest. */
+              static function restore(string $dir,int $size,string $sha,$out=null):void {
+                  self::privatePath($dir,true);self::need($size>0&&basename($dir)==='epoch-'.$sha);
+                  if($out!==null)self::need(is_resource($out)&&fstat($out)['size']===0&&ftell($out)===0);
+                  $ctx=hash_init('sha256');
+                  for($off=0;$off<$size;$off+=self::SIZE){
+                      $raw=self::readPart($dir,$off,min(self::SIZE,$size-$off));
+                      hash_update($ctx,$raw);
+                      if($out!==null)self::need(fwrite($out,$raw)===strlen($raw));
+                      unset($raw);
+                  }
+                  self::need(hash_final($ctx)===$sha);
+                  if($out!==null)self::need(fflush($out)&&fsync($out)&&fstat($out)['size']===$size);
+              }
+          }
+          
+          /** Called only under the journal lock, before the first physical line.
+           * A rotation marker is never a substitute for either the sealed replay
+           * index or the full original anchor. No seed is required for legacy files.
+           */
+          function rotationScan($stream,array &$cursor,string $journal,?string $staged=null):void {
+              $why='hook_journal_rotation_invalid';
+              monitor_price_require(($cursor['bytes']??null)===0&&($cursor['lines']??null)===0
+                  &&$cursor['last']===null&&$cursor['attempted']===[]&&rewind($stream),$why);
+              $line=fgets($stream,513);
+              if(!is_string($line)||!str_starts_with($line,'{"schema":2,"kind":"rotation"')){
+                  monitor_price_require(rewind($stream),$why);
+                  return;
+              }
+              monitor_price_require(preg_match('/\A\{"schema":2,"kind":"rotation","archive":"([a-f0-9]{64})","seed_sha256":"([a-f0-9]{64})"\}\n\z/D',$line,$m)===1,$why);
+              $root=$journal.'.archives';
+              $epoch=$root.'/epoch-'.$m[1];
+              $path=$epoch.'/seed.json';
+              clearstatcache(true);
+              $s=fstat($stream);
+              monitor_price_require($staged===null||$staged===$epoch.'/next',$why);
+              $active=$staged??$journal;
+              $j=@lstat($active);
+              monitor_price_require(is_array($s)&&is_array($j)&&realpath($active)===$active
+                  &&$s['ino']===$j['ino']&&$s['dev']===$j['dev']&&$s['nlink']===1,$why);
+              foreach([$root,$epoch,$path] as $p){
+                  $n=@lstat($p);
+                  monitor_price_require(is_array($n)&&realpath($p)===$p&&$n['uid']===$s['uid']
+                      &&$n['mode']===($p===$path?0100600:0040700),$why);
+              }
+              monitor_price_require($n['nlink']===1&&$n['size']>0&&$n['size']<=16000000,$why);
+              $fp=@fopen($path,'rb');
+              monitor_price_require(is_resource($fp),$why);
+              try{
+                  $opened=fstat($fp);
+                  monitor_price_require($opened['ino']===$n['ino']&&$opened['dev']===$n['dev'],$why);
+                  $raw=stream_get_contents($fp,16000001);
+              }finally{fclose($fp);}
+              monitor_price_require(is_string($raw)&&strlen($raw)===$n['size']&&hash('sha256',$raw)===$m[2],$why);
+              $seed=json_decode($raw,true,128,JSON_THROW_ON_ERROR);
+              monitor_price_require(is_array($seed)&&array_keys($seed)===['archive','bytes','lines','attempted',
+                  'tv1582ClosedCycle','tv1582Hold','anchor_sha256']&&jdRaw($seed)===$raw&&$seed['archive']===$m[1]
+                  &&is_int($seed['bytes'])&&is_int($seed['lines'])&&$seed['lines']>0&&$seed['bytes']>=$seed['lines']
+                  &&is_array($seed['attempted'])&&($seed['tv1582ClosedCycle']===null||is_array($seed['tv1582ClosedCycle']))
+                  &&($seed['tv1582Hold']===null||is_array($seed['tv1582Hold'])),$why);
+              foreach($seed['attempted'] as $run=>$value){
+                  monitor_price_require($value===true&&is_string($run)
+                      &&preg_match('/\Arun:(?:[1-9][0-9]{0,19}|native-top500:[a-f0-9]{64})\z/D',$run)===1,$why);
+              }
+              $anchor=fgets($stream,5000001);
+              monitor_price_require(is_string($anchor)&&hash('sha256',$anchor)===$seed['anchor_sha256'],$why);
+              $fresh=monitor_history_cursor();
+              foreach(['attempted','tv1582ClosedCycle','tv1582Hold'] as $field)$fresh[$field]=$seed[$field];
+              hash_update($fresh['hash'],$line);$fresh['bytes']=strlen($line);$fresh['lines']=1;
+              monitor_history_accept($fresh,$anchor);
+              monitor_price_require(($fresh['last']['schema']??null)===1&&jdRaw($fresh['last'])===$anchor
+                  &&$fresh['attempted']===$seed['attempted']&&$fresh['trailingBlankLines']===0
+                  &&$fresh['bytes']===ftell($stream),$why);
+              $cursor=$fresh;
+          }
+          
+          /** Requires pinned history/cursor definitions, rotationScan() and PriceArchive.
+           * The caller owns a process-wide non-blocking maintenance lock across run().
+           * The live publisher locks cover only the cutover. */
+          final class PriceRotation {
+              private const LIMIT=4294967296;
+              private static function need(bool $ok):void {if(!$ok)throw new RuntimeException('rotation_refused');}
+              private static function lock(string $path){
+                  clearstatcache(true,$path);
+                  self::need(realpath($path)===$path&&is_file($path));
+                  $h=fopen($path,'rb');self::need(is_resource($h));
+                  if(!flock($h,LOCK_EX|LOCK_NB)){fclose($h);throw new RuntimeException('rotation_busy');}
+                  clearstatcache(true,$path);$s=lstat($path);$f=fstat($h);
+                  self::need($s['ino']===$f['ino']&&$s['dev']===$f['dev']&&$s['uid']===posix_geteuid());
+                  return $h;
+              }
+              private static function mkdir(string $path):void {
+                  if(!file_exists($path)){
+                      self::need(mkdir($path,0700));PriceArchive::syncDir(dirname($path));
+                  }
+                  PriceArchive::privatePath($path,true);
+              }
+              private static function save($j,string $jp,string $bundle,array $cursor):void {
+                  $gen=monitor_hook_journal_generation($j,$jp);
+                  self::need(is_string($gen)&&monitor_save_cursor($j,$jp,$bundle,$gen,$cursor)==='prepared');
+                  $cache=$jp.'.prepared-v1.json';
+                  PriceArchive::privatePath($cache);
+                  $fp=fopen($cache,'rb');self::need(is_resource($fp));
+                  try{self::need(fsync($fp));}finally{fclose($fp);}
+                  PriceArchive::syncDir(dirname($jp));
+                  self::need(monitor_hook_prepared_history($j,$jp,$bundle,$check)===monitor_history_result($cursor));
+                  foreach(['tv1582','tv1582ClosedCycle','tv1582Hold','attempted','last'] as $key)
+                      self::need($cursor[$key]===$check[$key]);
+              }
+              private static function rebuild($f,string $jp,?string $stage=null):array {
+                  $c=monitor_history_cursor();
+                  rotationScan($f,$c,$jp,$stage);
+                  self::need($c['lines']===2);
+                  if($stage===null)self::need(monitor_history_scan($f,$c));
+                  self::need($c['bytes']===fstat($f)['size']&&$c['trailingBlankLines']===0);
+                  [, $tail]=jdTail($f,$c['bytes']);
+                  self::need(json_decode($tail,true,128,JSON_THROW_ON_ERROR)===$c['last']);
+                  return $c;
+              }
+              private static function epochs(string $root):array {
+                  if(!file_exists($root))return [];
+                  PriceArchive::privatePath($root,true);
+                  $paths=[];
+                  foreach(scandir($root) as $entry){
+                      if($entry==='.'||$entry==='..')continue;
+                      self::need(preg_match('/\Aepoch-[0-9a-f]{64}\z/D',$entry)===1);
+                      $dir=$root.'/'.$entry;
+                      PriceArchive::privatePath($dir,true);
+                      $paths[]=$dir;
+                  }
+                  return $paths;
+              }
+              private static function seed(string $dir):array {
+                  $s=PriceArchive::privatePath($dir.'/seed.json');self::need($s['size']<=16000000);
+                  $v=json_decode(file_get_contents($dir.'/seed.json'),true,128,JSON_THROW_ON_ERROR);
+                  self::need('epoch-'.$v['archive']===basename($dir)&&is_int($v['bytes'])&&$v['bytes']>0);
+                  return $v;
+              }
+              private static function swap($old,string $jp,string $dir,string $bundle,bool $resume):void {
+                  $next=$dir.'/next';$raw=$dir.'/detached';
+                  $seed=self::seed($dir);
+                  $n=self::lock($next);
+                  try{
+                      $fresh=self::rebuild($n,$jp,$next);
+                      $s=fstat($old);
+                      self::need($s['size']===$seed['bytes']);
+                      if(!$resume){
+                          self::need($s['nlink']===1&&link($jp,$raw));
+                          PriceArchive::syncDir($dir);
+                      }
+                      clearstatcache(true,$raw);$a=lstat($raw);
+                      self::need(realpath($raw)===$raw&&$a['nlink']===2&&$s['ino']===$a['ino']&&$a['dev']===$s['dev']);
+                      self::need(rename($next,$jp));
+                      PriceArchive::syncDir(dirname($jp));PriceArchive::syncDir($dir);
+                      self::need(chmod($raw,0600));
+                      self::save($n,$jp,$bundle,$fresh);
+                      PriceArchive::put($dir.'/active',hash_file('sha256',$dir.'/seed.json'));
+                  }finally{fclose($n);}
+              }
+              private static function cut(string $jp,string $bundle,bool $dry):string {
+                  self::need(preg_match('/\A[0-9a-f]{64}\z/D',$bundle)===1);
+                  $home=dirname(dirname($jp)).'/hotel-price-monitor';$root=$jp.'.archives';
+                  $locks=[];
+                  try{
+                      foreach(['ready-writer-clock.lock','journal-prepare.lock','ready-verifier-clock.lock'] as $file)
+                          $locks[]=self::lock($home.'/'.$file);
+                      $locks[]=$j=self::lock($jp);
+                      $s=fstat($j);$size=$s['size'];$cache=$jp.'.prepared-v1.json';
+                      self::need(in_array($s['mode'],[0100600,0100640,0100644],true)&&$size>0);
+                      if(!$dry){
+                          foreach(self::epochs($root) as $dir){
+                              if(!file_exists($dir.'/detached')||file_exists($dir.'/active'))continue;
+                              $raw=$dir.'/detached';$a=lstat($raw);
+                              self::need(realpath($raw)===$raw&&is_file($raw)&&$a['uid']===$s['uid']);
+                              if($s['nlink']===2 && $s['ino']===$a['ino']&&$s['dev']===$a['dev']){
+                                  // The exclusive link invalidated the old cache before rename.
+                                  self::swap($j,$jp,$dir,$bundle,true);
+                              }else{
+                                  self::need($s['nlink']===1&&$a['nlink']===1&&$s['ino']!==$a['ino']);
+                                  $c=self::rebuild($j,$jp);
+                                  self::need(rewind($j)&&json_decode(fgets($j,513),true,4,JSON_THROW_ON_ERROR)['archive']===self::seed($dir)['archive']);
+                                  self::need(chmod($raw,0600));
+                                  self::save($j,$jp,$bundle,$c);
+                                  PriceArchive::put($dir.'/active',hash_file('sha256',$dir.'/seed.json'));
+                              }
+                              return 'resumed';
+                          }
+                      }
+                      self::need($s['nlink']===1);
+                      $h=monitor_hook_prepared_history($j,$jp,$bundle,$c);
+                      if($h===null&&!$dry&&file_exists($root)){
+                          $c=self::rebuild($j,$jp);
+                          self::save($j,$jp,$bundle,$c);
+                          return 'recovered';
+                      }
+                      self::need(is_array($h)&&$c['trailingBlankLines']===0&&$c['tv1582']===null&&$c['bytes']===$size);
+                      [, $anchor]=jdTail($j,$size);
+                      $last=$c['last'];
+                      self::need(($last['schema']??null)===1&&json_decode($anchor,true,128,JSON_THROW_ON_ERROR)===$last
+                          &&jdRaw($last)===$anchor);
+                      if($size<self::LIMIT)return 'current';
+                      self::need(disk_free_space(dirname($jp))>128*1024*1024);
+                      if(isset($last['pending'])||isset($last['feed_batch'])||isset($last['xml_pending'])||
+                          !in_array($last['ready_cycle']['state']??null,['partial','completed'],true))return 'deferred';
+                      self::need(($last['ready_cycle']['verify_bundle']??null)===$bundle);
+                      $sha=$h['pin']['sha256'];$dir=$root.'/epoch-'.$sha;
+                      $seed=jdRaw(['archive'=>$sha,'bytes'=>$size,'lines'=>$c['lines'],'attempted'=>$c['attempted'],
+                          'tv1582ClosedCycle'=>$c['tv1582ClosedCycle'],'tv1582Hold'=>$c['tv1582Hold'],'anchor_sha256'=>hash('sha256',$anchor)]);
+                      $marker=jdRaw(['schema'=>2,'kind'=>'rotation','archive'=>$sha,'seed_sha256'=>hash('sha256',$seed)]);
+                      self::need(strlen($seed)<=16000000&&strlen($anchor)<=5000000);
+                      if($dry)return 'ready';
+                      self::mkdir($root);self::mkdir($dir);
+                      PriceArchive::put($dir.'/seed.json',$seed);
+                      PriceArchive::put($dir.'/next',$marker.$anchor);
+                      $fresh=self::rebuild($next=self::lock($dir.'/next'),$jp,$dir.'/next');fclose($next);
+                      foreach(['tv1582','tv1582ClosedCycle','tv1582Hold','attempted','last'] as $k)self::need($fresh[$k]===$c[$k]);
+                      self::need(PriceArchive::privatePath($cache)['size']<=16000000);
+                      PriceArchive::put($dir.'/cursor-before',file_get_contents($cache));
+                      self::need(monitor_hook_prepared_history($j,$jp,$bundle)===$h);
+                      self::swap($j,$jp,$dir,$bundle,false);
+                      return 'rotated';
+                  }finally{foreach(array_reverse($locks) as $lock)fclose($lock);}
+              }
+              public static function preflight(string $jp,string $bundle):array {
+                  return ['phase'=>self::cut($jp,$bundle,true),'free_mib'=>(int)(disk_free_space(dirname($jp))/1048576)];
+              }
+              public static function run(string $jp,string $bundle,int $maxParts=8):array {
+                  umask(0077);self::need($maxParts>=0);
+                  try{$phase=self::cut($jp,$bundle,false);}
+                  catch(RuntimeException $e){if($e->getMessage()!=='rotation_busy')throw $e;$phase='busy';}
+                  $parts=0;$remaining=0;$active=0;
+                  foreach(self::epochs($jp.'.archives') as $dir){
+                      if(!is_file($dir.'/active')||is_file($dir.'/verified-archive'))continue;
+                      $seed=self::seed($dir);
+                      self::need(PriceArchive::privatePath($dir.'/active')['size']===64
+                          &&file_get_contents($dir.'/active')===hash_file('sha256',$dir.'/seed.json'));
+                      $active++;
+                      if($parts<$maxParts){
+                          $r=PriceArchive::pack($dir,$seed['bytes'],$seed['archive'],$maxParts-$parts);
+                          $parts+=$r['parts'];$remaining+=$r['remaining'];if($r['complete'])--$active;
+                      }else $remaining+=PriceArchive::privatePath($dir.'/detached')['size'];
+                  }
+                  return ['phase'=>$phase,'remaining_mib'=>(int)ceil($remaining/1048576),'parts'=>$parts,
+                      'active_archives'=>$active,'free_mib'=>(int)(disk_free_space(dirname($jp))/1048576)];
+              }
+          }
+          
+          try{
+           [$jp,$bundle,$home]=load41();
+           for($i=0;$i<90;$i++){
+              try{$result=PriceRotation::preflight($jp,$bundle);if($result['phase']==='ready')break;}
+              catch(Throwable $e){if($e->getMessage()!=='rotation_busy'||$i===89)throw $e;}
+              sleep(2);
+           }
+           safe41(($result['phase']??null)==='ready');
+           echo 'PRICE_PREFLIGHT_OK '.json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
+          }catch(Throwable $e){echo 'PRICE_PREFLIGHT_FAILED '.(int)$e->getLine().PHP_EOL;exit(2);}
+          PHP
