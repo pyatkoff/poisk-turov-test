@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fdd4f0c2682249b36b99ffc58d2ee063eb93187a'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '63bb83d31f6a5bf7188b1d2ba941f4461c5b8d35'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -66,6 +66,10 @@ jobs:
               $mode='install';
               $sha='942de8d64241d4ba09c01e3cfcec13b66f3f066fde32b829e7b33085a384c058';
               $entry="3-59/5 * * * * umask 077; /usr/bin/nice -n 10 /usr/bin/php -d display_errors=0 -d log_errors=0 -d memory_limit=384M ".$path." >/dev/null 2>&1\n";
+              if($mode==='status'&&!str_contains(cronRead41(),'price-rotation-5817')){
+                  $phase=file_exists($before.'.next')?'schedule_staged':(file_exists($path)?'worker_staged':(file_exists($before)?'backup_only':'not_staged'));
+                  echo 'PRICE_DISK '.json_encode(['phase'=>$phase,'free_mib'=>(int)(disk_free_space($home)/1048576)]).PHP_EOL;exit(0);
+              }
               if($mode==='install'){
                   $src=<<<'WORKER'
           <?php
@@ -431,7 +435,8 @@ jobs:
               $r=worker41();echo 'PRICE_ROTATION '.json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;
           }catch(Throwable $e){echo 'PRICE_ROTATION_FAILED '.(int)$e->getLine().PHP_EOL;exit(2);}
           WORKER;
-                  safe41(hash('sha256',$src)===$sha&&disk_free_space($home)>134217728);
+                  safe41(hash('sha256',$src)===$sha);
+                  safe41(disk_free_space($home)>134217728);
                   token_get_all($src,TOKEN_PARSE);
                   $old=cronRead41();
                   safe41(!str_contains($old,'price-rotation-5817')&&count(explode("\n",$old))===25);
@@ -459,5 +464,5 @@ jobs:
                   foreach(glob($dir.'/part-*.gz') as $f)$archived+=filesize($f);
               }
               echo 'PRICE_DISK '.json_encode(['free_mib'=>(int)(disk_free_space($home)/1048576),'live_mib'=>(int)ceil(filesize($jp)/1048576),'remaining_mib'=>(int)ceil($remaining/1048576),'packed_mib'=>(int)ceil($archived/1048576),'epochs'=>$epochs,'verified'=>$done]).PHP_EOL;
-          }catch(Throwable $e){echo 'PRICE_INSTALL_FAILED '.(int)$e->getLine().PHP_EOL;exit(2);}
+          }catch(Throwable $e){echo 'PRICE_INSTALL_FAILED '.(int)($e->getTrace()[0]["line"]??$e->getLine()).PHP_EOL;exit(2);}
           PHP
