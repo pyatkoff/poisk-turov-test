@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '0d52c3a2220f613c5a850f8827a567ef00da75dd'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'e0b17be54889c0d25a72c9191b820ced3e5f0729'
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -181,6 +181,7 @@ jobs:
           need(digest($app.'/services/Max190FeedSupplement.php')==='1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171'
             &&digest($app.'/resources/max190-feed-supplement.json')==='f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827'
             &&digest($home.'/max170-feed-admission-v1.json')==='a3450b6a6cde0b3e5c49642f84af56f54490cb5d969d68c5853392eaf9756792','max170_changed');
+          echo 'PRICE_FREE_MIB '.implode(',',array_map(static fn($d)=>(int)floor(disk_free_space($d)/1048576),[dirname($journal),$data,$home,$code])).PHP_EOL;
           foreach([dirname($journal),$data,$home,$code]as $dir)need(disk_free_space($dir)>1073741824,'backup_space');
           echo 'PRICE_PUBLIC_CHECK '.json_encode(['at'=>gmdate('c'),'mode'=>'pre','from_bundle'=>'14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a','to_bundle'=>'20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783','app'=>'f21563377d116d9739b73897f383eba92cfd93ce','ready'=>true,'active_writer'=>($writer['state']??'')==='published','active_verifier'=>($verifier['state']??'')==='verified','scope_stop'=>($writer['reason']??'')==='NATIVE_SCOPE_LOCAL','primary_pending'=>$jproof['telegram_pending'],'additional_pending'=>$jproof['additional_pending'],'journal_GiB'=>ceil($cursor['bytes']/1073741824),'independent_backup_space'=>disk_free_space(dirname($journal))>2*$cursor['bytes']+10737418240,'post_writes'=>0,'supplier_calls'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
           exit(0);}catch(Throwable $e){if($attempt<74&&in_array($e->getMessage(),['cursor_changed','cycle_running','cache_replaced_before_open','wait_scope_stop'],true)){sleep(10);continue;}echo 'PRICE_PUBLIC_CHECK_REFUSED '.(preg_match('/\A[a-z0-9_]{1,60}\z/D',$e->getMessage())?$e->getMessage():'unknown').PHP_EOL;exit(2);}}
