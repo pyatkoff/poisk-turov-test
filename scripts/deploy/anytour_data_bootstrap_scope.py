@@ -517,7 +517,7 @@ RETIRE_AUTOMATIC_WRITERS_RELEASE = {
 # Telegram route compatibility uses the existing exact publisher transition.
 # PRICE 2323 exact paired pins remain validate-only; no publisher installation via bootstrap.
 # Telegram repeat offers and terminal room punctuation use this same validated scope.
-# MAX expansion, priced-only XML and Telegram transport recovery use the same validate-only release scope.
+# MAX expansion, priced-only XML and Telegram transport recovery for verified destinations use the same validate-only release scope.
 SCOPED_PUBLISHER_PIN_RELEASE = {
     '.github/workflows/price-ready-independent.yml',
     '.github/workflows/collect-anytour-tours.yml',
