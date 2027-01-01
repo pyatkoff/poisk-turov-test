@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f55bef32eb78156e100340af56b5cbc4cd74b79c'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '333016707bf21c13f19c0609b823ffa94ad10927'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -107,48 +107,39 @@ jobs:
               $ops=$base.'/channel-post-operations';
               $journal=$ops.'/monitor-price-after-collection-v1.jsonl';
               $js=regular($journal);
-              $me=posix_geteuid();
               $m=1048576;
-              $out=['free_mib'=>(int)(disk_free_space($ops)/$m),'total_mib'=>(int)(disk_total_space($ops)/$m),'journal_mib'=>(int)($js['size']/$m),'allocated_mib'=>(int)($js['blocks']/2048),'owner'=>$js['uid']===$me,'privileged'=>$me===0,'journal_write'=>is_writable($journal),'at'=>gmdate('c')];
-              $end=hrtime(true)+70000000000;
-              $count=0;
-              foreach(['operations'=>$ops,'monitor'=>$home,'app'=>$base.'/www/app.anytoour.ru','price'=>$base.'/www/anytoour.ru/data','logs'=>$base.'/logs','other'=>$base] as $label=>$dir){
-                if(realpath($dir)!==$dir||!is_readable($dir)){$out[$label]=null;continue;}
-                $count=0;$stats=[];$q=[[$dir,0]];
-                while($q && hrtime(true)<$end && $count<35000){
-                  [$path,$depth]=array_pop($q);
-                  $d=@opendir($path);
-                  if(!$d){$stats['inaccessible']=($stats['inaccessible']??0)+1;continue;}
-                  while(false!==($name=readdir($d))){
-                    if(++$count>35000||hrtime(true)>=$end){$out['partial']=true;break;}
-                    if($name==='.'||$name==='..')continue;
-                    $p=$path.'/'.$name;
-                    $s=@lstat($p);
-                    if(!$s||$s['dev']!==$js['dev']||$p===$journal)continue;
-                    if(($s['mode']&0170000)===0040000){
-                      if(!in_array($label,['other','operations'])&&$depth<4&&realpath($p)===$p)$q[]=[$p,$depth+1];
-                      continue;
-                    }
-                    if(($s['mode']&0170000)!==0100000)continue;
-                    $type=match(true){
-                      preg_match('~/(?:backup|before-|backups/|rollback)~i',$p)===1=>'backups',
-                      str_ends_with($name,'.jsonl')=>'other_journals',
-                      preg_match('/[.]log[.][0-9]+$/D',$name)===1=>'rotated',
-                      str_ends_with($name,'.log')=>'log',
-                      preg_match('/[.](gz|zip|xz|zst|bz2)$/D',$name)===1=>'compressed',
-                      str_ends_with($name,'.tmp')=>'temp',
-                      str_contains($p,'/.git/')=>'git',
-                      str_contains($p,'/cache/')=>'cache',
-                      default=>'rest'};
-                    if($s['uid']===$me && $s['mtime']<time()-86400 && $s['nlink']===1)$type.='_older';
-                    $stats[$type]=($stats[$type]??0)+$s['blocks']*512;
-                  }
-                  closedir($d);
-                }
-                $out[$label]=array_map(fn($v)=>(int)($v/$m),$stats)+['seen'=>$count];
+              $out=['free_mib'=>(int)(disk_free_space($ops)/$m),'allocated_mib'=>(int)($js['blocks']/2048),'at'=>gmdate('c')];
+              $root=$base.'/hotel-price-minima-v2';
+              $log=$root.'/refresh.log';
+              if(realpath($log)===$log&&is_file($log)){
+               $out['log_mib']=(int)(filesize($log)/$m);
+               $f=fopen($log,'rb');fseek($f,max(0,filesize($log)-256000));
+               while(($l=fgets($f,32000))!==false){
+                $off=strpos($l,'PRICE_MINIMA_VITRINE_SHADOW ');
+                if($off===false)continue;
+                $v=json_decode(substr($l,$off+strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true);
+                $a=$v['read_metrics']??null;if(!is_array($a))continue;
+                $g=[];foreach(['groups','max_group_ms','total_group_ms','retry_reads','retry_recovered'] as $k)if(is_int($a[$k]??null))$g[$k]=$a[$k];
+                foreach(['price_statement_clock_outside_read','price_statement_clock_mismatch','source_hotel_missing','duplicate_source_hotel','database_read_failed','source_payload_failed'] as $k)if(is_int($a['group_failures'][$k]??null))$g[$k]=$a['group_failures'][$k];
+                $out['metrics'][]=$g;
+               }
+               fclose($f);
+               $out['metrics']=array_slice($out['metrics']??[],-6);
               }
-              foreach(['log'=>'/var/log','db'=>'/var/lib/mysql','tmp'=>'/tmp','apt'=>'/var/cache/apt/archives'] as $label=>$dir){
-                $out['access_'.$label]=[is_readable($dir),is_writable($dir),(@stat($dir)['dev']??null)===$js['dev']];
+              $lines=[];exec('GIT_OPTIONAL_LOCKS=0 git count-objects -v 2>/dev/null',$lines,$rc);
+              if(!$rc)foreach($lines as $l)if(preg_match('/^(count|size|in-pack|packs|size-pack|prune-packable|garbage|size-garbage): ([0-9]+)$/D',$l,$match))$out['git'][$match[1]]=(int)$match[2];
+              foreach([$base,$ops] as $idx=>$dir){
+               $d=opendir($dir);$sizes=[];$n=0;
+               while(($name=readdir($d))!==false && ++$n<500000){
+                $p=$dir.'/'.$name;
+                if($p===$journal||$name==='.'||$name==='..')continue;
+                $s=@lstat($p);
+                if(!$s||$s['dev']!==$js['dev']||($s['mode']&0170000)!==0100000)continue;
+                $type=match(true){str_ends_with($name,'.jsonl')=>'other_journals',str_ends_with($name,'.json')=>'json',str_ends_with($name,'.log')=>'log',str_ends_with($name,'.tmp')=>'temp',default=>'other'};
+                $sizes[$type]=($sizes[$type]??0)+$s['blocks']*512;
+               }
+               closedir($d);
+               $out['top'.$idx]=array_map(fn($v)=>(int)($v/$m),$sizes)+['count'=>$n];
               }
               echo 'PRICE_SPACE '.json_encode($out,JSON_THROW_ON_ERROR).PHP_EOL;
           }catch(Throwable $e){echo "PRICE_SPACE_REFUSED ".(int)$e->getLine().PHP_EOL;exit(2);}
