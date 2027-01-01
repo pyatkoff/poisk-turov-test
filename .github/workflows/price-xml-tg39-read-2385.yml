@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '22b9b7fea59fd38a20e4201e87a409cae4238fcb'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f55bef32eb78156e100340af56b5cbc4cd74b79c'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -110,23 +110,23 @@ jobs:
               $me=posix_geteuid();
               $m=1048576;
               $out=['free_mib'=>(int)(disk_free_space($ops)/$m),'total_mib'=>(int)(disk_total_space($ops)/$m),'journal_mib'=>(int)($js['size']/$m),'allocated_mib'=>(int)($js['blocks']/2048),'owner'=>$js['uid']===$me,'privileged'=>$me===0,'journal_write'=>is_writable($journal),'at'=>gmdate('c')];
-              $end=hrtime(true)+25000000000;
+              $end=hrtime(true)+70000000000;
               $count=0;
               foreach(['operations'=>$ops,'monitor'=>$home,'app'=>$base.'/www/app.anytoour.ru','price'=>$base.'/www/anytoour.ru/data','logs'=>$base.'/logs','other'=>$base] as $label=>$dir){
                 if(realpath($dir)!==$dir||!is_readable($dir)){$out[$label]=null;continue;}
-                $stats=[];$q=[[$dir,0]];
-                while($q && hrtime(true)<$end && $count<120000){
+                $count=0;$stats=[];$q=[[$dir,0]];
+                while($q && hrtime(true)<$end && $count<35000){
                   [$path,$depth]=array_pop($q);
                   $d=@opendir($path);
                   if(!$d){$stats['inaccessible']=($stats['inaccessible']??0)+1;continue;}
                   while(false!==($name=readdir($d))){
-                    if(++$count>120000||hrtime(true)>=$end){$out['partial']=true;break;}
+                    if(++$count>35000||hrtime(true)>=$end){$out['partial']=true;break;}
                     if($name==='.'||$name==='..')continue;
                     $p=$path.'/'.$name;
                     $s=@lstat($p);
                     if(!$s||$s['dev']!==$js['dev']||$p===$journal)continue;
                     if(($s['mode']&0170000)===0040000){
-                      if($label!=='other'&&$depth<5&&realpath($p)===$p)$q[]=[$p,$depth+1];
+                      if(!in_array($label,['other','operations'])&&$depth<4&&realpath($p)===$p)$q[]=[$p,$depth+1];
                       continue;
                     }
                     if(($s['mode']&0170000)!==0100000)continue;
@@ -140,13 +140,16 @@ jobs:
                       str_contains($p,'/.git/')=>'git',
                       str_contains($p,'/cache/')=>'cache',
                       default=>'rest'};
+                    if($s['uid']===$me && $s['mtime']<time()-86400 && $s['nlink']===1)$type.='_older';
                     $stats[$type]=($stats[$type]??0)+$s['blocks']*512;
                   }
                   closedir($d);
                 }
-                $out[$label]=array_map(fn($v)=>(int)($v/$m),$stats);
+                $out[$label]=array_map(fn($v)=>(int)($v/$m),$stats)+['seen'=>$count];
               }
-              $out['scanned']=$count;
+              foreach(['log'=>'/var/log','db'=>'/var/lib/mysql','tmp'=>'/tmp','apt'=>'/var/cache/apt/archives'] as $label=>$dir){
+                $out['access_'.$label]=[is_readable($dir),is_writable($dir),(@stat($dir)['dev']??null)===$js['dev']];
+              }
               echo 'PRICE_SPACE '.json_encode($out,JSON_THROW_ON_ERROR).PHP_EOL;
           }catch(Throwable $e){echo "PRICE_SPACE_REFUSED ".(int)$e->getLine().PHP_EOL;exit(2);}
           PHP
