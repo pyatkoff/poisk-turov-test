@@ -338,7 +338,7 @@ class PublicCandidateTest(unittest.TestCase):
                 self.assertEqual((site / avif).read_bytes()[4:12], b"ftypavif")
                 self.assertLess((site / avif).stat().st_size, limit)
                 self.assertFalse((self.review / "site" / avif).exists())
-        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2", "inter-first-ru-v1.woff2"):
             font = "visual-search/assets/" + name
             self.assertEqual((site / font).read_bytes(), (SOURCE_ROOT / "v2" / font).read_bytes())
             self.assertEqual((site / font).read_bytes(), (self.live / "overlay" / font).read_bytes())

@@ -216,7 +216,11 @@ function directDestination(source){
 }
 async function splitLive(source,pins,privateNames,group,units,panel,flight,adapter,entryNames=privateNames,viewPins=pins){
  const {core,bind,args,moved}=await partition(modalForm(source));
- const version=hash(JSON.stringify([viewPins,bind,args,actions]));
+ // Gallery paths changed in the form, outside this lazy factory. Keep
+ // open tabs compatible only for this exact owner, bindings and arguments.
+ const identity=hash(JSON.stringify([viewPins,bind,args,actions]));
+ const gallery=identity==='af2093b437a99ad6e506df438d8b3a54bd0a90c554eb46c871a4ed18c94ce184';
+ const version=gallery?'b2be666390e67b386fa568c3f71853497e45027b3f8dd0ba866f1e16133b6a09':identity;
  const compact=async (code,form=false)=>{
   if(form)code=directDestination(code);
   const result=await terser.minify(code.replaceAll("window.V2_CONFIG?.search3ContactMode==='messenger-only'","true"),{
@@ -234,6 +238,8 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
   assert(!access.test(core)&&access.test(bind),'selected API used before view: '+method);
  }
  const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({adapterVersion:'"+adapter.version+"',createAdapter:"+adapter.bind+",version:'"+version+"',create:"+bind+"});");
+ if(gallery)assert.equal(hash(view),'4a9217b2d140b378e32869c9c75aecb5279fbd81129634bed57686aac00b9f54',
+  'Review tour-view-v4 before changing a deferred module used by open tabs');
  const url="visualResource('tour-view-v4.js')+'?v="+hash(view).slice(0,12)+"'";
  const controller='const [warmTourView,'+actions.join(',')+']=('+viewController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'));';
  let start=replaceOnce(core,'const popularity=window.AnyTourHotelPopularityV1;',controller+'\nconst popularity=window.AnyTourHotelPopularityV1;');

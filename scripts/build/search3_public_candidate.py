@@ -158,7 +158,7 @@ def candidate_paths(graph: dict, roles: dict, source_tree: dict, resolver,
         paths.add(first_paint)
     # The optional subset is referenced from PHP, outside the CSS inventory.
     if profile == "live":
-        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2"):
+        for name in ("inter-home-v1.woff2", "inter-home-ru-v1.woff2", "inter-form-v1.woff2", "inter-first-ru-v1.woff2"):
             ui_font = "v2/visual-search/assets/" + name
             if ui_font in source_tree:
                 paths.add(ui_font)

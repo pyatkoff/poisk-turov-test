@@ -216,6 +216,11 @@ function compactHomeCSS(code) {
     const rest = output.slice(0, start.offset) + output.slice(end.offset);
     if (!rest.includes('verification-spin') && !output.slice(start.offset, end.offset).includes('/*')) output = rest;
   }
+  // Only the result and tour views use this spacing variable. Their
+  // full stylesheet restores it before mounting either view.
+  if (buttonForm && !output.includes('var(--tour-section-gap')) {
+    output = output.replace(':root{--tour-section-gap:24px}', '');
+  }
   const result = joinFormMedia(compactFormDeclarations(output));
   if (!buttonForm || !result.startsWith(buttonFormStamp + '@font-face{')) return result;
   return result + firstPaint;

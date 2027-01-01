@@ -13,6 +13,7 @@ LATIN = ("U+0020-007E,U+00A0,U+00A9,U+00AB,U+00B0,U+00B7,U+00BB,U+2000-206F,"
 # for auto-hinting. Forms, help and room names can then share one face.
 FORM = ("U+0020-0021,U+0025-003A,U+003F,U+0041-005A,U+0061-007A,U+007C,"
         "U+00A0,U+00A9,U+00AB,U+00B0,U+00B7,U+00BB,U+2009,U+2013-2014,U+2026,U+203A,U+2212")
+RUSSIAN = "U+0301,U+0401,U+0410-044F,U+0451,U+2116"
 WEIGHTS = (400, 500, 550, 600, 650, 700, 750, 800, 850, 900)
 
 
@@ -49,6 +50,15 @@ def form_subset(source, target):
     verify_glyphs(base, rendered, target)
 
 
+def russian_subset(source, target):
+    subset.main([str(source), "--flavor=woff2", "--layout-features=*",
+                 "--unicodes=" + RUSSIAN, "--output-file=" + str(target)])
+    base, rendered = TTFont(source), TTFont(target)
+    if set(subset.parse_unicodes(RUSSIAN)) != set(rendered.getBestCmap()):
+        raise ValueError("Unexpected Russian glyph set")
+    verify_glyphs(base, rendered, target)
+
+
 def main():
     with tempfile.TemporaryDirectory() as work:
         latin = Path(work) / "latin.woff2"
@@ -61,6 +71,11 @@ def main():
             build(src, out)
             (ASSETS / name).write_bytes(out.read_bytes())
             print(f"{name} {out.stat().st_size} bytes, verified {len(WEIGHTS)} weights")
+
+        russian = Path(work) / "inter-first-ru-v1.woff2"
+        russian_subset(ASSETS / "inter-home-ru-v1.woff2", russian)
+        (ASSETS / russian.name).write_bytes(russian.read_bytes())
+        print(f"{russian.name} {russian.stat().st_size} bytes, verified {len(WEIGHTS)} weights")
 
         form = Path(work) / "inter-form-v1.woff2"
         form_subset(ASSETS / "inter-home-v1.woff2", form)
