@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '63bb83d31f6a5bf7188b1d2ba941f4461c5b8d35'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2bf605d65e9a7addfc188bd7d5e37903e0ffd360'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -436,6 +436,7 @@ jobs:
           }catch(Throwable $e){echo 'PRICE_ROTATION_FAILED '.(int)$e->getLine().PHP_EOL;exit(2);}
           WORKER;
                   safe41(hash('sha256',$src)===$sha);
+                  for($i=0;$i<120&&disk_free_space($home)<=134217728;$i++){clearstatcache();sleep(3);}
                   safe41(disk_free_space($home)>134217728);
                   token_get_all($src,TOKEN_PARSE);
                   $old=cronRead41();
