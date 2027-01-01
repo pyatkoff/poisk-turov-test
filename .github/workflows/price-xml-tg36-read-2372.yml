@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '32a29a80c0cb090b7fb9da88efa3c2c36325aa61'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '2728140ecb4f4812b6c5dd5bec67f6058b39e188'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -378,6 +378,20 @@ jobs:
                                         $stage.=($snap['text']??null)===$plan['caption']?'_matches':'_different';
                                         $stage.=isset($snap['metadata']['source_event_id'])?'_event':'_no_event';
                                         $stage.=($msg['reply_markup']??null)===$plan['reply_markup']?'_keyboard':'_no_keyboard';
+                                        if(is_int($plan['mid'])&&$plan['mid']>0&&$intent['url']==='https://t.me/anytour/'.$plan['mid']){
+                                            $curl=curl_init('https://t.me/s/anytour/'.$plan['mid']);
+                                            curl_setopt_array($curl,[CURLOPT_TIMEOUT=>6,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_RETURNTRANSFER=>true,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache']]);
+                                            $html=curl_exec($curl);
+                                            if(is_string($html)&&strlen($html)<2600000&&curl_getinfo($curl,CURLINFO_RESPONSE_CODE)===200){
+                                                $dom=new DOMDocument();
+                                                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET);
+                                                $xp=new DOMXPath($dom);
+                                                $nodes=$xp->query('//*[@data-post="anytour/'.$plan['mid'].'"]//*[contains(@class,"tgme_widget_message_text")]');
+                                                $txt=$nodes->length===1?$nodes->item(0)->textContent:'';
+                                                $norm=static fn($text)=>preg_replace('/[\s\p{Z}]+/u','',str_replace(["\u{FE0F}","\u{200B}"],'',$text));
+                                                $stage.=$norm($txt)===$norm($plan['caption'])?'_public_plan':($norm($txt)===$norm($snap['text'])?'_public_prior':'_public_other');
+                                            }
+                                        }
                                         $stage.=abs(($msg['edit_date']??0)-intdiv($intent['at'],1000))<=60?'_timely':'_late';
                                     }else $stage.='_missing';
                                 }catch(Throwable $e){$stage.='_inconclusive';}
@@ -423,11 +437,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:35:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:40:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:35:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:40:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
