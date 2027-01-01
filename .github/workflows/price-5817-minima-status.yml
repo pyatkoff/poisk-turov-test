@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '1599b507fc6b795989a6adffbfbc4c0d8c155098'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '039b2133c77cf9cb617af6091931d6fb7985955c'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -204,8 +204,25 @@ jobs:
                   flock($lock,LOCK_UN);fclose($lock);
               }
           }
+          function publicClock41(string $root):array {
+              $out=[];
+              foreach(['writer','verifier']as $tag){
+                  $p=$root.'/ready-'.$tag.'-clock-last.json';
+                  if(realpath($p)!==$p||!is_file($p)||filesize($p)>8192)continue;
+                  $clock=json_decode(file_get_contents($p),true);
+                  if(!is_array($clock))continue;
+                  $row=[];
+                  foreach(['primary_pending','additional_pending','new_posts','unread','offered','scanned_pairs','ready_primary_pending','ready_additional_pending','ready_active_held','verified_count']as $k)
+                     if(is_int($clock[$k]??null)&&$clock[$k]>=0&&$clock[$k]<=10000)$row[$k]=$clock[$k];
+                  foreach(['state','hook_error','reason','result_status']as $k)
+                     if(in_array($clock[$k]??null,['failed','published','verified','partial','completed','hook_ready_receipt_changed','hook_journal_preparation_required','hook_ready_pass_busy','refused','published_report_incomplete','hook_runtime_changed_stop'],true))$row[$k]=$clock[$k];
+                  $row['age_seconds']=time()-filemtime($p);
+                  $out[$tag]=$row;
+              }
+              return $out;
+          }
           try{
-             $r=mapply41('status');echo 'PRICE_RESULT '.json_encode(['ok'=>true,'free_mib'=>(int)(disk_free_space(MROOT)/1048576),'recent'=>$r['recent']??[]],JSON_THROW_ON_ERROR).PHP_EOL;
+             $r=mapply41('status');echo 'PRICE_RESULT '.json_encode(['clocks'=>publicClock41(dirname(MROOT).'/hotel-price-monitor'),'ok'=>true,'free_mib'=>(int)(disk_free_space(MROOT)/1048576),'recent'=>$r['recent']??[]],JSON_THROW_ON_ERROR).PHP_EOL;
           }catch(Throwable $e){
              echo 'MINIMA_5817_REFUSED '.($e instanceof RuntimeException&&preg_match('/^[a-z_]{1,32}$/D',$e->getMessage())?$e->getMessage():'error').' '.(int)$e->getLine().PHP_EOL;exit(2);
           }
