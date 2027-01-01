@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f73a06a1594869128ca0817ec69286e8bf316434'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '32a29a80c0cb090b7fb9da88efa3c2c36325aa61'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -327,6 +327,14 @@ jobs:
                 }
                 $groups[$kind]=($groups[$kind]??0)+1;
             }
+            $summary=[];
+            $summary['archived']=count($ad['transport_archive']??[]);
+            $summary['candidate_waiting']=in_array(104497,$ad['waiting']??[],true);
+            $summary['candidate_archived']=isset($ad['transport_archive'][104497]);
+            $summary['candidate_pending']=isset($ad['pending'][104497]);
+            $summary['candidate_matches']=isset($offers[104497])&&hash('sha256',$offers[104497])===($ad['confirmed'][104497]['terms_sha256']??null);
+            $summary['recovered_by_event']=0;
+            foreach($ad['confirmed'] as $mark)if(isset($mark['observed_event'])&&($mark['at']??0)>1000*$since)$summary['recovered_by_event']++;
             $stages=[];
             foreach(($j['telegram_ads']['pending']??[]) as $key=>$intent){
                 $stage=isset($intent['evidence'])?'evidence':'no_evidence';
@@ -342,6 +350,39 @@ jobs:
                     if(is_file($file)&&hash_equals($digest,hash('sha256',$raw=bytesOf($file,262144)))){
                         $answer=json_decode($raw,true,64,JSON_THROW_ON_ERROR)[1]??[];
                         $code=$answer['http']??null;
+                        if($code===0&&($answer['transport_error']??null)===true){
+                            $plan=json_decode($raw,true,64,JSON_THROW_ON_ERROR)[0]??[];
+                            $stage.=isset($intent['replacement'])?'_replacement':'_normal';
+                            $stage.=isset($intent['max_only'])?'_max':'';
+                            $stage.=isset($intent['copy_hold'])?'_copy':'';
+                            $stage.=isset($intent['restore'])?'_restore':'';
+                            $stage.=isset($intent['withdrawal'])?'_withdraw':'';
+                            if(isset($plan['publication_id'],$plan['tv'],$plan['mid'],$plan['version_id'])&&$plan['tv']===(int)$key&&$intent['publication_id']===$plan['publication_id']){
+                                try{
+                                    $root=$base.'/www/app.anytoour.ru';
+                                    ob_start();
+                                    try{require_once $root.'/config.php';require_once $root.'/services/ConversationDb.php';$pdo=ConversationDb::connection();}finally{ob_end_clean();}
+                                    $pdo->exec('SET TRANSACTION READ ONLY');
+                                    $pdo->beginTransaction();
+                                    try{
+                                        $sql='SELECT v.id,v.snapshot_json FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.id=? AND p.external_message_id=? AND p.post_channel_id=6 LIMIT 1';
+                                        $st=$pdo->prepare($sql);
+                                        $st->execute([$plan['publication_id'],(string)$plan['mid']]);
+                                        $rec=$st->fetch(PDO::FETCH_ASSOC);
+                                        $st->closeCursor();
+                                    }finally{$pdo->rollBack();}
+                                    if($rec){
+                                        $snap=json_decode($rec['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+                                        $msg=$snap['raw_body']??[];
+                                        $stage.=(int)$rec['id']===$plan['version_id']?'_same_version':'_other_version';
+                                        $stage.=($snap['text']??null)===$plan['caption']?'_matches':'_different';
+                                        $stage.=isset($snap['metadata']['source_event_id'])?'_event':'_no_event';
+                                        $stage.=($msg['reply_markup']??null)===$plan['reply_markup']?'_keyboard':'_no_keyboard';
+                                        $stage.=abs(($msg['edit_date']??0)-intdiv($intent['at'],1000))<=60?'_timely':'_late';
+                                    }else $stage.='_missing';
+                                }catch(Throwable $e){$stage.='_inconclusive';}
+                            }
+                        }
                         $desc=$answer['data']['description']??'';
                         $stage.=isset($offers[$key])&&hash('sha256',$offers[$key])===($intent['terms_sha256']??null)?'_target_current':'_target_different';
                         if(($answer['transport_error']??null)===true&&$code===0)$stage.='_transport_zero';
@@ -356,7 +397,7 @@ jobs:
                 }
                 $stages[$stage]=($stages[$stage]??0)+1;
             }
-            return ['copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
+            return ['transport_summary'=>$summary,'copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
                 'pending_age_unknown'=>$unknown,'recent_cycles'=>$history,'cursor_exact'=>true,'cursor_primary'=>count($j['telegram_pending']??[]),
                 'cursor_additional'=>count($j['telegram_ads']['pending']??[]),
                 'cursor_has_queues'=>is_array($j['telegram_pending']??null)&&is_array($j['telegram_ads']['pending']??null),
@@ -382,11 +423,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],$after)){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:35:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],$after)){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T02:35:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
