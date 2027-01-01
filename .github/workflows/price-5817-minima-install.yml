@@ -1,0 +1,212 @@
+name: PRICE 5817 minima install
+on:
+  push:
+    branches: ['ops/price-hook-reviewed-pass-20261117']
+    paths: ['.github/workflows/price-5817-minima-install.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fd951590c23c1b4f9c8d48003779900cdc0aac2a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: PRICE minima install at exact predecessor
+        env:
+          KEY_VALUE: ${{ secrets.ANYTOOUR_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.ANYTOOUR_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.ANYTOOUR_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/price_key" "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known"' EXIT
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9_.:-]+$ && "$DEPLOY_HOST" != -* && "$DEPLOY_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/price_key"; else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/price_key"; fi
+          ssh-keygen -y -f "$RUNNER_TEMP/price_key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > "$RUNNER_TEMP/price_scan" 2>/dev/null
+          python3 - "$RUNNER_TEMP/price_scan" "$RUNNER_TEMP/price_known" <<'PY'
+          import base64,hashlib,pathlib,sys
+          found=[]
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              f=line.split()
+              if len(f)<3 or line.startswith('#'): continue
+              fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(f[2],validate=True)).digest()).decode().rstrip('=')
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+          if not found: raise SystemExit('host continuity mismatch')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(found)+'\n')
+          PY
+          timeout -k 3s 1230s ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i "$RUNNER_TEMP/price_key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/price_known" -o ConnectTimeout=15 "$DEPLOY_USER@$DEPLOY_HOST" '/usr/bin/php -d memory_limit=384M -d display_errors=0 -d log_errors=0' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // PRICE 5817. Local files only. No DB, scheduler edits, provider or posts.
+          umask(0077);
+          ini_set('display_errors','0');ini_set('log_errors','0');
+          const MROOT='/var/www/anytoour/data/hotel-price-minima-v2';
+          const MBACK=MROOT.'/before-5817-8ace1ead46b33735';
+          const MSTORE='hotel-price-minima-store-v2.php';
+          const MMARK='.installed.json';
+          const MOLD='dcdf795e031d67217341efd9912e36ef87355be2196a28f28d982457fbb47254';
+          const MNEW='bfc8f4dfb2867fde57f1ec795614b7a549954693c2eebae9c38a78303b1850b8';
+          const MOLDMARK='d794ccb2fa450e353e4b0e5f735b50fb9a3bff13da25694b78751e2840e7877d';
+          const MNEWMARK='2e21e82ac046de30b955abb45714ce4a51e0d0351444c7bd257aaf2255d55068';
+          function must41(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+          function mdir41(string $root):void{
+              clearstatcache(true,$root);
+              must41(is_dir($root)&&realpath($root)===$root&&fileowner($root)===posix_geteuid()&&(fileperms($root)&0077)===0,'dir');
+          }
+          function mstat41(string $p):array{
+              clearstatcache(true,$p);$s=@lstat($p);
+              must41(is_array($s)&&realpath($p)===$p&&($s['mode']&0170077)===0100000&&$s['uid']===posix_geteuid()&&$s['nlink']===1,'file');
+              return $s;
+          }
+          function mopen41(string $p){
+              $s=mstat41($p);$f=@fopen($p,'rb');must41(is_resource($f),'open');$a=fstat($f);
+              must41($a['dev']===$s['dev']&&$a['ino']===$s['ino'],'changed');
+              return $f;
+          }
+          function mread41(string $p):string{
+              $f=mopen41($p);
+              try{$x=stream_get_contents($f,262145);must41(is_string($x)&&strlen($x)<262145&&strlen($x)===fstat($f)['size'],'size');return $x;}
+              finally{fclose($f);}
+          }
+          function mwrite41(string $p,string $bytes):void{
+              $f=@fopen($p,'xb');must41(is_resource($f),'stage');
+              try{must41(fwrite($f,$bytes)===strlen($bytes)&&fflush($f)&&fsync($f),'durable');}
+              finally{fclose($f);}
+              must41(mread41($p)===$bytes,'stage_verify');
+          }
+          function mdirsync41(string $d):void{
+              $h=fopen($d,'r');must41(is_resource($h)&&fsync($h),'dirsync');fclose($h);
+          }
+          function mcron41():string{
+              exec('/usr/bin/env LC_ALL=C crontab -l 2>/dev/null',$lines,$rc);
+              must41($rc===0,'cron_read');
+              $entry="*/5 * * * * umask 077; /usr/bin/flock -n -E 0 ".MROOT."/.refresh.lock /bin/sh -c 'exec /usr/bin/timeout --kill-after=5 600 /usr/bin/php ".MROOT."/hotel-price-minima-shadow-v2.php --shadow all >> ".MROOT."/refresh.log 2>&1'";
+              $hits=array_values(array_filter($lines,fn($l)=>str_contains($l,'hotel-price-minima-v2')));
+              must41($hits===[$entry],'cron_contract');
+              return hash('sha256',implode("\n",$lines)."\n");
+          }
+          function mmarker41(bool $new):string{
+              $all=['hotel-price-minima-query-v2.php'=>'2e5385f40d09c985e3cbced607cc31e6c9afab346030c5ce90ce3a2e77218dfd',
+                 'hotel-price-minima-roster-v2.json'=>'62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a',
+                 'hotel-price-minima-schema-v2.sql'=>'a8c3032187491d350635472b59d996ada23a86752afba916fdd69c219356b912',
+                 'hotel-price-minima-shadow-v2.php'=>'aecedff40f795673e809c0e803f609085abb89d310281e0b836a288325de01d8',
+                 MSTORE=>$new?MNEW:MOLD];
+              $marker=json_encode(['bundle'=>hash('sha256',implode(' ',array_values($all))),'files'=>$all,'state'=>'installed_shadow_only'],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+              must41(hash('sha256',$marker)===($new?MNEWMARK:MOLDMARK),'manifest');
+              return $marker;
+          }
+          function mpins41():array{
+              mdir41(MROOT);
+              $p=json_decode(mmarker41(false),true)['files'];unset($p[MSTORE]);
+              $p+=['hotel-price-minima-reader-v2.php'=>'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430',
+                 'hotel-price-expiry-projector.php'=>'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4',
+                 'hotel-price-expiry-builder.php'=>'abdb471de573080a8b767d69ee7e6d76b4600e88c47a58b138a71ea2445196b9',
+                 'price-frontier-query.php'=>'a5320131961ab132b87eabd042893834e5783316159161f2e3c36ee9ecefe5a8'];
+              foreach($p as $n=>$h)must41(hash('sha256',mread41(MROOT.'/'.$n))===$h,'dependency');
+              $s=hash('sha256',mread41(MROOT.'/'.MSTORE));$m=hash('sha256',mread41(MROOT.'/'.MMARK));
+              must41(in_array($s,[MNEW,MOLD],true)&&in_array($m,[MNEWMARK,MOLDMARK],true),'drift');
+              return [$s===MNEW,$m===MNEWMARK];
+          }
+          function mbackup41():array{
+              mdir41(MBACK);$s=mread41(MBACK.'/'.MSTORE);$m=mread41(MBACK.'/'.MMARK);
+              must41(hash('sha256',$s)===MOLD&&hash('sha256',$m)===MOLDMARK,'backup');
+              return [MSTORE=>$s,MMARK=>$m];
+          }
+          function mreport41():array{
+              $file=MROOT.'/refresh.log';$f=mopen41($file);$sz=fstat($f)['size'];
+              try{must41(fseek($f,max(0,$sz-65536))===0,'log_seek');$str=stream_get_contents($f,65536);}
+              finally{fclose($f);}
+              $out=[];
+              foreach(array_reverse(explode("\n",trim($str))) as $line){
+                  if(str_starts_with($line,'PRICE_MINIMA_VITRINE_SHADOW_REFUSED')){$out[]=['refused'=>true];}
+                  elseif(str_starts_with($line,'PRICE_MINIMA_VITRINE_SHADOW ')){
+                      $r=json_decode(substr($line,strlen('PRICE_MINIMA_VITRINE_SHADOW ')),true,32);
+                      if(!is_array($r))continue;
+                      $entry=[];$m=$r['read_metrics']??[];
+                      foreach(['hotels','offered','no_fresh','unread','groups','max_group_ms','total_group_ms','retry_reads','retry_recovered','expired_prefix_remaining'] as $k){
+                          $v=$r[$k]??$m[$k]??null;if(is_int($v)&&$v>=0&&$v<=10000000)$entry[$k]=$v;
+                      }
+                      foreach(['price_statement_clock_outside_read','price_statement_clock_mismatch','source_hotel_missing','duplicate_source_hotel','database_read_failed','source_payload_failed'] as $k){
+                          $v=$m['group_failures'][$k]??null;if(is_int($v)&&$v>0&&$v<1000)$entry[$k]=$v;
+                      }
+                      $out[]=$entry;
+                  }
+                  if(count($out)>=3)break;
+              }
+              return ['age_seconds'=>time()-filemtime($file),'recent'=>$out];
+          }
+          function mapply41(string $mode):array{
+              must41(PHP_SAPI==='cli'&&in_array($mode,['preflight','status','install','rollback'],true),'mode');
+              mdir41(MROOT);$free=(int)(disk_free_space(MROOT)/1048576);
+              $report=['mode'=>$mode,'at'=>gmdate('c'),'free_mib'=>$free];
+              if($mode==='status'){
+                  $report+=mreport41();
+                  try{$report['pins']=mpins41();}catch(Throwable){$report['pins']=false;}
+                  try{mcron41();$report['cron']=true;}catch(Throwable){$report['cron']=false;}
+                  return $report;
+              }
+              $cron=mcron41();
+              $lock=mopen41(MROOT.'/.refresh.lock');
+              $until=hrtime(true)+180000000000;
+              while(!flock($lock,LOCK_EX|LOCK_NB)){must41(hrtime(true)<$until,'busy');usleep(500000);}
+              $stage=[];$restore=[];
+              try{
+                  $ls=mstat41(MROOT.'/.refresh.lock');$f=fstat($lock);
+                  must41($ls['ino']===$f['ino']&&$ls['dev']===$f['dev'],'lock_changed');
+                  $pins=mpins41();$install=$mode!=='rollback';
+                  $before=[MSTORE=>mread41(MROOT.'/'.MSTORE),MMARK=>mread41(MROOT.'/'.MMARK)];
+                  $report+=['pins'=>$pins,'cron'=>true]+mreport41();
+                  if($install){
+                      $b=gzuncompress(base64_decode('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',true),262144);
+                      must41(is_string($b)&&hash('sha256',$b)===MNEW,'payload');
+                      token_get_all($b,TOKEN_PARSE);
+                      $after=[MSTORE=>$b,MMARK=>mmarker41(true)];
+                      must41($pins===[false,false],'not_predecessor');
+                  }else{
+                      $after=mbackup41();must41($pins!==[false,false],'already_restored');
+                  }
+                  $space=(int)(disk_free_space(MROOT)/1048576);
+                  must41($space>($install?1024:8),'space');
+                  $hasBackup=@lstat(MBACK)!==false;
+                  if($hasBackup)mbackup41();
+                  if($mode==='preflight')return $report+['preflight'=>true,'backup_present'=>$hasBackup];
+                  if($install&&!$hasBackup){
+                      $tmp=MROOT.'/.p5817-save-'.bin2hex(random_bytes(10));must41(mkdir($tmp,0700),'backup_dir');
+                      foreach($before as $k=>$raw)mwrite41($tmp.'/'.$k,$raw);
+                      mdirsync41($tmp);must41(rename($tmp,MBACK),'backup_commit');mdirSync41(MROOT);
+                  }
+                  mbackup41();
+                  foreach($after as $k=>$bytes){
+                      $path=MROOT.'/.p5817-'.bin2hex(random_bytes(12));
+                      mwrite41($path,$bytes);$stage[$k]=$path;
+                      mwrite41($path.'.prior',$before[$k]);$restore[$k]=$path.'.prior';
+                  }
+                  exec('/usr/bin/php -l '.escapeshellarg($stage[MSTORE]).' 2>/dev/null',$lint,$rc);must41($rc===0,'syntax');
+                  must41(mpins41()===$pins&&mcron41()===$cron&&disk_free_space(MROOT)>($install?1073741824:8388608),'pre_swap');
+                  $changed=[];
+                  try{
+                      foreach($stage as $k=>$p){
+                          must41(rename($p,MROOT.'/'.$k),'swap');$changed[]=$k;
+                      }
+                      mdirsync41(MROOT);
+                      must41(mpins41()===[$install,$install]&&mcron41()===$cron,'readback');mbackup41();
+                  }catch(Throwable $e){
+                      foreach(array_reverse($changed) as $k){
+                          must41(mread41(MROOT.'/'.$k)===$after[$k]&&rename($restore[$k],MROOT.'/'.$k),'restore');
+                      }
+                      mdirsync41(MROOT);must41(mpins41()===$pins,'restore_check');throw $e;
+                  }
+                  return $report+['backup'=>true,'installed'=>$install,'rolled_back'=>!$install,'verified'=>true,'cron_unchanged'=>true];
+              }finally{
+                  foreach(array_merge(array_values($stage),array_values($restore)) as $p)if(is_file($p)&&realpath($p)===$p)unlink($p);
+                  flock($lock,LOCK_UN);fclose($lock);
+              }
+          }
+          try{
+             $r=mapply41('install');echo 'PRICE_RESULT '.json_encode(['ok'=>true,'free_mib'=>(int)(disk_free_space(MROOT)/1048576),'recent'=>$r['recent']??[]],JSON_THROW_ON_ERROR).PHP_EOL;
+          }catch(Throwable $e){
+             echo 'MINIMA_5817_REFUSED '.($e instanceof RuntimeException&&preg_match('/^[a-z_]{1,32}$/D',$e->getMessage())?$e->getMessage():'error').' '.(int)$e->getLine().PHP_EOL;exit(2);
+          }
+          PHP
