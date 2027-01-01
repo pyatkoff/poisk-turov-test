@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'fe3a7f618ab15f977babe4ac9277fc6a8fab2f5f'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '205e862ea66efbf42ace9cbca5d1092843ad6d63'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -57,7 +57,7 @@ jobs:
               $core='/var/www/anytoour/data/www/anytoour.ru/data';
               need(chdir($web),'app_path');
               $status=[];exec("GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false rev-parse HEAD 2>/dev/null && GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=no 2>/dev/null",$status,$err);
-              need($err===0&&$status===['6b7aacfe84c84d9248ed8058a6027264076a46d5'],'app_changed');
+              need($err===0&&$status===['b7f343c707f35b7e08d388694e5d0daf52121d8a'],'app_changed');
               $corePins=json_decode('{"hotel-offers-ready-single-v1.php":"c8b219ea6b662db0904d3af7156d7d3698a1ebfda6a4ee72555c62fb85a58512","hotel-offers-ready-v2-read.php":"97e898e3a27f3cd1fe6f0a360f912c03992d75013bb354ce74b15821b157a629","hotel-offers-ready-v2.php":"64fa8fb363bd6889741ed159e866027b3b1051bca302a08ed8e798e0b1e21506","top500-daily-collector-v1.php":"754d444f1300ba613e3ca0753e0ded4916113c21572da65c3b5dc10f292ab82f"}',true,4,JSON_THROW_ON_ERROR);
               foreach($corePins as $k=>$h)need(hash('sha256',bytesOf($core.'/'.$k,2000000))===$h,'producer_pin');
               $app=json_decode('{"feed/.htaccess":"35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6","feed/hotel-offers.php":"1693bf87a029e6e6ef2cd72c5db7b7bf74ea6599d3d5e05a9252bd0104a3aba6","resources/max190-feed-supplement.json":"f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827","services/HotelOfferFeed.php":"1819a79c1a55e8bf9e21813044d6ecdd2b578268cb241cd7686cf9b0aa1a9123","services/Max190FeedSupplement.php":"1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171"}',true,4,JSON_THROW_ON_ERROR);
@@ -395,11 +395,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T03:45:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T12:45:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T03:45:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-01T12:45:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
@@ -418,7 +418,7 @@ jobs:
               checkPins($paths,$new,$backup,$old,$after);
               $ok=$matched!==null&&($lastW['state']??null)==='published'&&($lastV['state']??null)==='verified'&&$matched===$lastW&&$v===$lastV;
               $summary=$matched??$w;
-              $out=['at'=>gmdate('c'),'app_checked'=>true,'surface_checked'=>23,'search_checked'=>true,'app'=>'6b7aacfe84c84d9248ed8058a6027264076a46d5','bundle'=>$new['hook'],'producer_checked'=>true,'priced_only'=>true,'backup_verified'=>true,'backup_files'=>7,'writer_current'=>!empty($w),'verifier_current'=>!empty($v),
+              $out=['at'=>gmdate('c'),'app_checked'=>true,'surface_checked'=>23,'search_checked'=>true,'app'=>'b7f343c707f35b7e08d388694e5d0daf52121d8a','bundle'=>$new['hook'],'producer_checked'=>true,'priced_only'=>true,'backup_verified'=>true,'backup_files'=>7,'writer_current'=>!empty($w),'verifier_current'=>!empty($v),
                   'published'=>published($summary),'verified'=>verified($v),'readback_after'=>$ok,'ok'=>$ok,
                   'writer_last'=>stateOf($lastW),'verifier_last'=>stateOf($lastV),'writer_reason'=>why($w),
                   'newer_writer_seen'=>$ok&&stamp($w['finished_at'])>stamp($matched['finished_at']),
