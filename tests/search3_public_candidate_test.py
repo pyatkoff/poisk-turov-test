@@ -212,8 +212,64 @@ class PublicCandidateTest(unittest.TestCase):
                                  "--public-provider", str(served)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_public_profiles_preserve_the_compiled_pair_in_order(self) -> None:
+        site = self.live / "site"
+        target = "visual-search/public-profiles-v1.js"
+        owners = [site / "search3-canonical-profiles-v1.js", site / "search3-local-db-provider-v1.js"]
+        pins = " ".join(self.tool.file_metadata(file)["sha256"] for file in owners)
+        payload = f"/* Search3 profiles {pins} */\n".encode() + b"\n;\n".join(file.read_bytes() for file in owners)
+        self.assertEqual((site / target).read_bytes(), payload)
+        self.assertEqual((self.live / "overlay" / target).read_bytes(), payload)
+        self.assertFalse((self.review / "site" / target).exists())
+
+    def test_public_calendar_receipt_preserves_both_compiled_owners(self) -> None:
+        site = self.live / "site"
+        target = "visual-search/public-calendar-receipt-v1.js"
+        owners = [site / "prototype-search" / name
+                  for name in ("calendar-exact-hotel-v1.js", "source-receipt-v1.js")]
+        pins = " ".join(self.tool.file_metadata(file)["sha256"] for file in owners)
+        payload = f"/* Search3 calendarreceipt {pins} */\n".encode() + b"\n;\n".join(file.read_bytes() for file in owners)
+        descriptor = json.loads((self.live / "compiler-output.json").read_text())["publicCalendarReceipt"]
+        self.assertEqual(descriptor["target"], target)
+        self.assertEqual(descriptor["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual((site / target).read_bytes(), payload)
+        self.assertEqual((self.live / "overlay" / target).read_bytes(), payload)
+        self.assertFalse((self.review / "site" / target).exists())
+
     def test_explicit_live_closure_retains_main_and_has_no_offline_or_php_expansion(self) -> None:
         manifest, site = self.live_manifest, self.live / "site"
+        # Older tabs must still be able to request their matching view.
+        overlay = self.live / "overlay" / "visual-search"
+        bootstrap = "visual-search/public-bootstrap-v1.js"
+        self.assertIn("search3HandoffPrefetch", (self.review / "site" / bootstrap).read_text())
+        self.assertNotIn("search3HandoffPrefetch", (site / bootstrap).read_text())
+        self.assertIn("search3ResultHints", (site / bootstrap).read_text())
+        direct = "visual-search/entry-bootstrap-v1.js"
+        descriptor = json.loads((self.live / "compiler-output.json").read_text())["entryBootstrap"]
+        self.assertEqual(descriptor["source"], bootstrap)
+        self.assertEqual(descriptor["target"], direct)
+        self.assertEqual(descriptor["sha256"], self.tool.file_metadata(site / direct)["sha256"])
+        self.assertEqual((self.live / "overlay" / direct).read_bytes(), (site / direct).read_bytes())
+        self.assertFalse((self.review / "site" / direct).exists())
+        prefix, body = (site / direct).read_bytes().split(b"\n", 1)
+        pins = " ".join(self.tool.file_metadata(site / name)["sha256"]
+                        for name in (bootstrap, "visual-search/public-config-v1.js"))
+        proof = hashlib.sha256((pins + "\n").encode() + body).hexdigest()
+        self.assertEqual(prefix, f"/* Search3 entrybootstrap {proof} */".encode())
+        self.assertNotIn(b"search3ResultHints", body)
+        self.assertNotIn(b"location.assign", body)
+        self.assertIn(b"search3Covers", body)
+        self.assertIn(b"takeRun", body)
+        self.assertIn(b"fromLegacy", body)
+        shared = next(row for row in json.loads((self.live / "compiler-output.json").read_text())["files"]
+                      if row["target"] == bootstrap)
+        self.assertLess(descriptor["gzip"], shared["gzip_after"] * 0.9)
+        self.assertTrue((overlay / "result-styles-v2.js").is_file())
+        self.assertFalse((overlay / "result-styles-v1.js").exists())
+        for stem, version in (("tour", 4), ("result", 5)):
+            self.assertTrue((overlay / f"{stem}-view-v{version}.js").is_file())
+            for older in range(3, version):
+                self.assertFalse((overlay / f"{stem}-view-v{older}.js").exists())
         self.assertEqual(manifest["purpose"], "local_public_live_install_candidate")
         self.assertEqual(manifest["profile"], {"schemaVersion": 1, "profile": "live", "scenario": "family"})
         self.assertFalse(manifest["deployable"])

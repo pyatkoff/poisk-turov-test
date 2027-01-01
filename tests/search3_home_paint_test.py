@@ -136,7 +136,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn(asset, self.site.render()[0])
 
     @patch.dict(os.environ, {"HTTP_REFERER": "https://anytoour.ru/", "HTTP_SEC_FETCH_SITE": "same-origin"})
-    def test_handoff_reuses_only_verified_home_icon(self):
+    def test_all_search_entries_reuse_only_verified_home_icon(self):
         source = public.ROOT / "v2"
         svg, endpoint = self.site.root / "favicon.svg", self.site.root / "favicon.php"
         png = self.site.visual / "assets/favicon.png"
@@ -152,10 +152,10 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual(icons(), [original])
         endpoint.write_bytes((source / "favicon.php").read_bytes())
         self.assertEqual(icons(), [expected])
-        self.assertEqual(icons(""), [original])
-        self.assertEqual(icons("country=4"), [original])
+        self.assertEqual(icons(""), [expected])
+        self.assertEqual(icons("country=4"), [expected])
         with patch.dict(os.environ, {"HTTP_SEC_FETCH_SITE": "cross-site"}):
-            self.assertEqual(icons(), [original])
+            self.assertEqual(icons(), [expected])
         root_png = self.site.root / "favicon.png"
         root_png.write_bytes(b"partial")
         self.assertEqual(icons(), [original])
@@ -272,12 +272,12 @@ class HomePaintTest(unittest.TestCase):
             "app.js", "public-config-v1.js", "live-bridge.js", "filter-panel-v1.js")]
         data = variant("public-data-v1.js", "publicdata", prototype / "data.js", config)
         contact = variant("public-contact-v1.js", "messenger", prototype / "lead.js", app, config, bridge)
-        tour, results = visual / "tour-view-v3.js", visual / "result-view-v3.js"
+        tour, results = visual / "tour-view-v4.js", visual / "result-view-v5.js"
         tour.write_text("/* selected tour */")
         results.write_text("/* results */")
-        # A retained file with the same digest must not mask a stale V3
-        # module. The compiled controller requests the V3 path explicitly.
-        (visual / "result-view-v2.js").write_bytes(results.read_bytes())
+        # The previous module must remain available to already open tabs,
+        # but cannot substitute for the current renderer.
+        (visual / "result-view-v4.js").write_bytes(results.read_bytes())
         full = variant("public-app-v1.js", "liveapp", app, config, bridge, data, contact,
                        prototype / "messenger-context-v1.js", prototype / "messenger-flow-v1.js", tour)
         flight = visual / "flight-picker-v18.js"
@@ -294,7 +294,7 @@ class HomePaintTest(unittest.TestCase):
             self.assertEqual(scripts.count(url(panel)), 1)
             self.assertEqual(scripts.count(url(flight)), 1)
             self.assertNotIn("entry-app-v1.js", markup)
-            self.assertNotIn("result-view-v3.js", markup)
+            self.assertNotIn("result-view-v5.js", markup)
             self.assertNotIn("data-result-sheet", markup)
             self.assertEqual(links(markup, rel="stylesheet"), styles)
             hints = links(markup, rel="preload", **{"as": "script"})
@@ -312,10 +312,45 @@ class HomePaintTest(unittest.TestCase):
         expected = [url(entry) if script == url(full) else script
                     for script in public.Page(original).scripts if script not in (url(panel), url(flight))]
         self.assertEqual(public.Page(ready).scripts, expected)
+
+        # The smaller loader is an optional replacement in exactly one slot.
+        # Its proof must cover both owners AND the body after the header.
+        shared = visual / "public-bootstrap-v1.js"
+        direct = visual / "entry-bootstrap-v1.js"
+        body = b"/* direct bootstrap */"
+        pins = (digest(shared) + " " + digest(config) + "\n").encode()
+        proof = hashlib.sha256(pins + body).hexdigest()
+        header = f"/* Search3 entrybootstrap {proof} */\n".encode()
+        direct.write_bytes(header + body)
+        self.assertEqual(search(), ready.replace(url(shared), url(direct)))
+        self.assertIn(url(direct), search())
+        for site, ref, loader in (("same-origin", "https://anytoour.ru/?utm_campaign=1", shared),
+                                  ("cross-site", "https://anytoour.ru/", direct),
+                                  ("same-origin", "https://anytoour.ru/hotels/", direct)):
+            headers = f"$_SERVER['HTTP_SEC_FETCH_SITE']='{site}';$_SERVER['HTTP_REFERER']='{ref}';"
+            with patch.object(public, "BOOT", headers + public.BOOT):
+                self.assertIn(url(loader), search())
+        for query in ("searched=1", "country=4", "utm_campaign=test"):
+            self.assertIn(url(shared), search(query))
+            self.assertNotIn(direct.name, search(query))
+        self.assertIn(url(shared), self.home())
+        self.assertNotIn(direct.name, self.home())
+        for damaged in (header, header + body[:-1], header + body + b" ", header + b"x" * len(body)):
+            direct.write_bytes(damaged)
+            self.assertEqual(search(), ready)
+        direct.write_bytes(header + body)
+        for owner in (shared, config, results):
+            prior = owner.read_bytes()
+            owner.write_bytes(prior + b" ")
+            self.assertIn(url(shared), search())
+            self.assertNotIn(direct.name, search())
+            owner.write_bytes(prior)
+        direct.unlink()
+        self.assertEqual(search(), ready)
         self.assertNotIn(url(full), ready)
         self.assertNotIn("filter-panel-v1.js", ready)
         self.assertNotIn("flight-picker-v18.js", ready)
-        self.assertNotIn("result-view-v3.js", ready)
+        self.assertNotIn("result-view-v5.js", ready)
         self.check_form_hints(ready, url(entry))
         compact = [url(form), url(controls), styles[2]]
         self.assertEqual(links(ready, rel="preload", **{"as": "style"}), compact)
@@ -323,7 +358,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertEqual([(node["href"], node["data-result-sheet"]) for tag, node in public.Page(ready).nodes
                           if tag == "link" and "data-result-sheet" in node], list(zip(compact, styles[:2])))
 
-        module = variant("result-styles-v1.js", "resultstyles", entry, form, controls,
+        module = variant("result-styles-v2.js", "resultstyles", entry, form, controls,
                          visual / "styles.css", visual / "mobile-controls-v1.css")
         base = variant("entry-styles-v1.css", "entrystyles", critical, entry, module, form, controls)
         base.write_text(base.read_text() + ".initial{}/* Search3 base */.form{}")
@@ -515,7 +550,7 @@ class HomePaintTest(unittest.TestCase):
         self.assertNotIn("data-search3-result-hints", self.home("origin=1", "/?origin=1"))
         self.assertNotIn("data-search3-result-app", hinted)
         controller = self.site.visual / "public-app-v1.js"
-        tour = self.site.visual / "tour-view-v3.js"
+        tour = self.site.visual / "tour-view-v4.js"
         tour.write_text("/* tour */")
         owners = (app, config, bridge, target, self.site.visual / "public-contact-v1.js",
                   data.parent / "messenger-context-v1.js", data.parent / "messenger-flow-v1.js", tour)

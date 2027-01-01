@@ -53,7 +53,7 @@ for (const [prefix, base] of [
 // Positive siblings still need their ancestor. A sibling of an excluded
 // component, a mixed list or a negative selector can target the form.
 const spinner = '@keyframes verification-spin{to{transform:rotate(360deg)}}';
-const resultOnly = ['.range', '.range:disabled', '.best-tour-meta span+span:before',
+const resultOnly = ['.range', '.range:disabled', '.mobile-bottom>button+button', '.best-tour-meta span+span:before',
   '.search-status-compact p+.search-status-actions', '.starting-price>.starting-from+strong'];
 const formOnly = ['.budget-dialog .input', '.best-tour-meta+.field',
   '.search-status-compact~.chip', '.starting-price>.starting-from+strong,.primary', '.field:not(.range)'];
@@ -87,7 +87,19 @@ assert.equal(compactFormDeclarations('@media(screen){' + earlier + later + '}'),
   '@media(screen){' + later + '}');
 const narrow = body => '@media(max-width:760px){' + body + '}';
 const field = '.search-field{display:flex;padding:5px}';
-const buttonSheet = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+const buttonSheet = '/* Search3 home d1fad7f9bbec35194f9f6c4d8b1781a63d5bfb7678c44f1153dd4f40d8acdf7f */\n';
+// Only the audited form can use a later group to eliminate earlier values.
+const packed = css => compactFormDeclarations(buttonSheet + css).slice(buttonSheet.length);
+const wide = '.one,.two,.three{width:44px}';
+const small = '.one,.two{width:20px}';
+assert.equal(packed('.one,.two{width:20px;color:red}' + wide), '.one,.two{color:red}' + wide);
+assert.equal(packed(narrow(small) + wide), wide);
+assert.equal(compactFormDeclarations(small + wide), small + wide);
+for (const unchanged of [
+  '.one,.other{width:20px}' + wide, '.one,.two{width:20px!important}' + wide,
+  small + narrow(wide), small + '.one,.two,.other:future{width:44px}',
+  small + '.one,.two,.three{width:var(--width)}'
+]) assert.equal(packed(unchanged), unchanged);
 const columns = '.search-primary{grid-template-columns:1fr 1.4fr}';
 const tracks = list => '#search-form .search-primary{grid-template-columns:' + list + '}';
 const pinnedGrid = tracks('minmax(0,1.1fr) minmax(142px,.75fr) minmax(0,1fr)');
@@ -182,6 +194,7 @@ const selectors = [
   '#search-form', '.form-picker', '.search-field', '.quick-stars', '.quick-field',
   '.destination-dialog', '.destination-hotel-photo', '.hotel-stars', '#destination-query',
   '.date-footer', '.dates-dialog', '.calendar-month', '.month-day', '.calendar-legend',
+  '#modal-footer button[form="search-form"]', '#modal-footer button:not([form="prototype-lead-form"])',
   '.budget-dialog', '.budget-feedback', '#budget-max', '.meals-dialog', '.meal-option',
   '.guest-age-row', '.guest-age-choice', '.guests-dialog', '.age-grid', '.night-grid',
   '.nights-dialog', '.departure-dialog', '.inline-search-picker', '.drawer-future',
@@ -211,6 +224,7 @@ const resultsAndPreview = [
   '.filter-search #hotel-query', '.filter-budget-error', '.star-options button.active',
   '.price-line.total', '.recovery-empty .empty-actions', '#modal-footer .footer-total',
   '.chosen-flight-pair,.tour-flight-details', '.expired-package-dialog #modal-footer>.secondary',
+  '#modal-footer button[form="prototype-lead-form"]',
   '.prototype-tools>summary', '#recording-status', '.preview-disclosure', '.footer-inner .brand'
 ].map(s => s + '{margin:0}').join('');
 const protectedNote = '/*! @license keep */.filter-panel{--x:red/**/blue}';
@@ -268,6 +282,9 @@ for (const selector of ['.hotel-detail-photos.photo-count-1', '.hotel-detail-pho
 }
 const critical = fs.readFileSync(path.join(root, 'visual-search/initial-form-v1.css'), 'utf8');
 assert.equal(compactFormDeclarations(critical), critical, 'initial form contains no redundant simple declarations');
+// An editing session can start before the first result is drawn. The price
+// caption must not stretch across the Cancel button in the same grid row.
+for (const sheet of [critical, full]) assert(sheet.includes('.results-pristine-active #search-form .form-price-note:not([id]){grid-column:1/-1;justify-self:end}'));
 const pins = [...critical.matchAll(/^\/\* Search3 ([a-f0-9]{12}) [a-f0-9]{12} [a-f0-9]{12} \*\/$/gm)];
 assert(pins.some(match => match[1] === hash(full).slice(0, 12))
   && pins.every(match => [hash(printed), hash(full)].some(pin => pin.startsWith(match[1]))),
@@ -326,8 +343,25 @@ if (process.argv[2]) {
   const mobile = fs.readFileSync(path.join(visual, 'mobile-controls-v1.css'), 'utf8');
   const controls = fs.readFileSync(path.join(visual, 'home-mobile-v1.css'), 'utf8');
   assert(controls.startsWith(tag(mobile)));
+  // The full mobile sheet still owns legacy selects and flex dates.
+  // Both compact forms have a hidden origin select outside the button row.
+  for (const file of ['index.html','entry-v1.php','public-entry-v1.php'])
+    assert(!/flex-dates|more-filters/.test(visualText(file)), file + ' now includes legacy controls');
+  assert(!/flex-dates|more-filters/.test(fs.readFileSync(path.join(root,'home-v1.php'),'utf8')));
   assert(mobile.includes('.cards{') && !controls.includes('.cards{'));
   assert.equal(compactHomeCSS(controls), controls);
+  for (const selector of ['.intro .more-filters', '.flex-dates button', '.search-secondary select', '.search-secondary label']) {
+    assert(mobile.includes(selector) && !controls.includes(selector), selector);
+  }
+  assert(controls.includes('.destination-selection button{min-height:44px}'));
+  const legacyMobile = '.destination-selection button,.flex-dates button{min-height:44px}';
+  assert(compactHomeCSS(tag('unknown mobile') + legacyMobile).includes(legacyMobile));
+  assert(compactHomeCSS(tag(mobile) + '.flex-dates .active{display:block}').includes('.flex-dates .active'));
+  assert(controls.includes('.quick-field > span:first-child{font-size:14px}'));
+  for (const file of ['home-form-v1.js','entry-app-v1.js','search-form-v1.js']) {
+    const code = fs.readFileSync(path.join(visual,file),'utf8');
+    assert(!/flex-dates|more-filters/.test(code), file);
+  }
   for (const file of ['home-form-v1.js', 'search-form-v1.js']) {
     const bundle = fs.readFileSync(path.join(visual, file), 'utf8');
     for (const omitted of ['recovery-options', 'recovery-choice', 'recovery-count', 'mobile-results',
@@ -339,8 +373,8 @@ if (process.argv[2]) {
       assert(!bundle.includes(omitted), file + ': review the CSS for ' + omitted + ' before using it on a form');
     }
   }
-  for (const selector of ['.search-secondary select', '.quick-category legend', '.quick-field > span:first-child',
-    '.destination-countries button', '.destination-selection button', '.flex-dates button', '.date-selection-price',
+  for (const selector of ['.quick-category legend', '.quick-field > span:first-child',
+    '.destination-countries button', '.destination-selection button', '.date-selection-price',
     '.modal-header .icon-button', '#modal-back', '.counter button', '.ages label', '.form-row label', '.toast']) {
     assert(controls.includes(selector), selector + ' missing on HOME mobile');
   }
@@ -358,6 +392,7 @@ if (process.argv[2]) {
     '#search-form.search-form-next .inline-search-fields:not(:empty) + .inline-search-fields:not(:empty)',
     '.search-form-next .inline-search-picker', '.included{', '.success{', '.meals-dialog .meal-hotel-count',
     '.recovery-choice', '.recovery-count', '.recovery-options',
+    '#modal-footer button[form="prototype-lead-form"]',
     '.quick-chips', '.date-price', '.filter-search', '.prototype-tools',
     '.preview-disclosure>summary::after', '.expired-package-dialog', '.price-breakdown', '.footer-inner']) {
     assert(full.includes(selector) && !served.includes(selector), selector + ' must stay in the full sheet only');

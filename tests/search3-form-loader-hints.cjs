@@ -2,7 +2,7 @@
 // Exercise the production form compiler without a network or a browser.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {initialFormWork,formHandoff}=require('../scripts/build/search3-js/result-views.cjs');
-const {homeForm,homeIcons}=require('../scripts/build/search3-js/visual-entry.cjs');
+const {homeForm,projectLanding}=require('../scripts/build/search3-js/visual-entry.cjs');
 const {directDestination}=require('../scripts/build/search3-js/live-views.cjs');
 // The waiting view belongs to home. Direct search must still fetch resorts,
 // debounce lookups and display a genuine country error outside the picker.
@@ -96,7 +96,16 @@ const expectedIcons=new Map();
  const read=name=>fs.readFileSync(path.resolve(__dirname,'../v2/visual-search',name),'utf8');
  const page=initialFormWork(formHandoff(read('app.js')),true);
  const html=read('index.html'),php=read('entry-v1.php');
- const slim=homeIcons(page,html,php);
+ const slim=projectLanding(page,html,php);
+ // The projection must not alter writes, the query handoff, URL state
+ // from history, or an unreviewed controller that can own a result.
+ const writes=code=>code.match(/\bstate\.hasSearched\s*=[^=][^;]*/g);
+ assert.deepEqual(writes(slim),writes(page));
+ assert(!slim.match(/(?<!\.)\bstate\.hasSearched\b(?!\s*=[^=])/));
+ assert(slim.includes('searchURLParameters(true)'));
+ const unknown=page.replace('hasSearched:false','hasSearched:true');
+ assert.notEqual(unknown,page);
+ assert.equal(projectLanding(unknown,html,php),unknown);
  const table=s=>vm.runInNewContext(s.slice(s.indexOf('const paths ='),s.indexOf('const scrollBehavior='))+'paths');
  const full=table(page),kept=table(slim);
  const keys=new Set(['search','x','check','image','back','arrow']);
@@ -106,10 +115,10 @@ const expectedIcons=new Map();
  for(const name of keys)assert.equal(kept[name],full[name],name);
  assert.equal(Object.keys(full).length-keys.size,8);
  for(const [name,svg]of Object.entries(full))expectedIcons.set(name,{svg,home:keys.has(name)});
- assert.equal(homeIcons(page+"icon('heart')",html,php),page+"icon('heart')");
- assert.equal(homeIcons(page,html.replace('data-icon="x"','data-icon="info"'),php),page);
- assert.equal(homeIcons(page,html,php.replace('data-icon="[-a-z]+"','data-icon="food"')),page);
- assert.equal(homeIcons(page,html,php+'\n// unrelated change'),slim);
+ assert.equal(projectLanding(page+"icon('heart')",html,php),page+"icon('heart')");
+ assert.equal(projectLanding(page,html.replace('data-icon="x"','data-icon="info"'),php),page);
+ assert.equal(projectLanding(page,html,php.replace('data-icon="[-a-z]+"','data-icon="food"')),page);
+ assert.equal(projectLanding(page,html,php+'\n// unrelated change'),slim);
 }
 // The split controller hydrates the remaining icons before rendering a
 // result. An ordinary first observer delivery needs no second layout read.
@@ -147,11 +156,11 @@ const expectedIcons=new Map();
  const mount=compiler.slice(compiler.indexOf(' function mount('),compiler.indexOf(' function load(){return prepare()'));
  for(const home of [true,false]){
   const source=initialFormWork(app+'\n'+mount,home);
-  const input={value:''},timers=new Map(),paint=[],history=[];
+  const input={value:''},timers=new Map(),paint=[],history=[],typing=[],saved=[];
   const ctx={AbortController,$:()=>input,destinationChoice:{country:'4'},catalogLoadGeneration:1,
    countryNames:{4:'Турция'},destinationLookup:{},destinationCountryList:false,destinationRequest:null,
    destinationTimer:null,destinationHotelPageSize:8,destinationHotels:new Map(),
-   homeDestinationWaitingForCatalogue:()=>false,renderDestination:()=>paint.push(timers.size),
+   rememberUIRoute:()=>saved.push(input.value),homeDestinationWaitingForCatalogue:()=>false,renderDestination:inputOnly=>{paint.push(timers.size);typing.push(inputOnly===true)},
    clearTimeout(key){timers.delete(key)},setTimeout(fn,delay){timers.set(fn,delay);return fn}};
   const slice=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert(i>=0&&j>i,a);return source.slice(i,j);};
   vm.runInNewContext(slice('function cancelDestinationLookup(','function syncDestinationViewport(')+
@@ -160,11 +169,16 @@ const expectedIcons=new Map();
    input.value=text;ctx.lookupDestination(100);
    assert.deepEqual([...timers.values()],ms===null?[]:[ms]);history.push(ctx.destinationRequest);
   }
+  assert.deepEqual(saved,['Rixos '],'save untrimmed input without repainting or restarting the timer');
   assert.equal(history[4],history[5]);
   assert(history[4].signal.aborted);
   assert.deepEqual(paint,[0,1,1,1,1,1]);
   input.value='Belek';ctx.lookupDestination(0);
   assert.deepEqual([...timers.values()],[0]);
+  assert.deepEqual(typing,[false,true,true,true,true,true,false],'only pending keyboard searches skip selection paint');
+  const explicit=ctx.destinationRequest;
+  ctx.lookupDestination(100);
+  assert(explicit.signal.aborted&&ctx.destinationRequest!==explicit,'same raw query can request a fresh result');
  }
 }
 const controls=['openDates','openDeparture','openDestination','openGuests','openNights','openMeals','openBudget','commitSearchDraft'];
@@ -206,10 +220,13 @@ async function check(source,expected,pruned){
    assert.equal(code.includes(marker),name!=='home-form-v1',name+' result-only control '+marker);
   for(const [key,{svg,home}]of expectedIcons)
    assert.equal(code.includes(svg),home||name!=='home-form-v1',name+' icon '+key);
-  if(name==='entry-app-v1'||name==='home-form-v1'){
+  if(name==='public-app-v1')assert.doesNotMatch(code,/#fixture-description|anytour:data-status/);
+  if(name==='public-app-v1'||name==='entry-app-v1'||name==='home-form-v1'){
    assert.equal(code.includes('class="secondary" data-action="retry-countries">Повторить загрузку направлений'),name==='home-form-v1',
     name+' landing destination waiting view');
    assert(code.includes('class="text-button" data-action="retry-countries"')&&code.includes('retry-resorts'),name+' catalog recovery');
+  }
+  if(name==='entry-app-v1'||name==='home-form-v1'){
    for(const helper of ['syncDestinationViewport','rememberUIRoute','hotelCountText','countMatchingHotels','paintGeneratedRoots'])
     assert(!code.includes('function '+helper+'('),name+' callback '+helper);
    assert(code.includes('#budget-error')&&code.includes('#budget-summary')&&code.includes('#meal-result-preview'));
@@ -221,6 +238,8 @@ async function check(source,expected,pruned){
    assert.deepEqual([...new Set(dialogs)].sort(),['budget','child-age','dates','departure','destination','destination-replace','guests','meals','nights']);
    assert(code.includes('--compact-search-clearance'),'initial compact bar reset');
    assert(code.includes('pageshow'),'return from a search on the landing form');
+   assert.deepEqual(code.match(/\.hasSearched[^,;)]+/g),Array(4).fill('.hasSearched=!1'));
+   assert(!code.includes('Изменить поиск'),'landing form never edits a local results page');
    const icons=[...code.matchAll(/\bicon\("([a-z]+)"\)/g)].map(m=>m[1]);
    const dynamic=code.replace(/\bicon\("[a-z]+"\)/g,'').match(/\bicon\([^)]+\)/g);
    assert.equal(dynamic?.length,1);

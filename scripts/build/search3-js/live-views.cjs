@@ -234,7 +234,7 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
   assert(!access.test(core)&&access.test(bind),'selected API used before view: '+method);
  }
  const view=units.join('\n;\n')+'\n;\n'+await compact("'use strict';window.AnyTourSelectedViewV1=Object.freeze({adapterVersion:'"+adapter.version+"',createAdapter:"+adapter.bind+",version:'"+version+"',create:"+bind+"});");
- const url="visualResource('tour-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('tour-view-v4.js')+'?v="+hash(view).slice(0,12)+"'";
  const controller='const [warmTourView,'+actions.join(',')+']=('+viewController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'));';
  let start=replaceOnce(core,'const popularity=window.AnyTourHotelPopularityV1;',controller+'\nconst popularity=window.AnyTourHotelPopularityV1;');
  // Do not compete for bandwidth with the first room or offer list.
@@ -252,8 +252,12 @@ async function splitLive(source,pins,privateNames,group,units,panel,flight,adapt
  // The real controller hash still guards the entry script in mixed releases.
  const resultOwner=header(viewPins)+await compact(start);
  start=preserveDepartureDraft(start);
- const app=header(pins)+await compact(start);
- const entry=await require('./result-views.cjs').splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
+ // The full LIVE receiver rejects the home-only form too. Apply the
+ // same picker projection without changing the deferred view's owner.
+ const {withoutPreviewStatus,messengerViewport,splitResults,fixedModalState}=require('./result-views.cjs');
+ const receiver=messengerViewport(fixedModalState(start),replaceOnce);
+ const app=header(pins)+await compact(withoutPreviewStatus(directDestination(receiver)));
+ const entry=await splitResults({start,app,resultOwner,compact,partition,replaceOnce,hash,panel,flight});
  return {app,view,version,moved:[...moved],entry};
 }
 module.exports={splitLive,partition,modalForm,preserveDepartureDraft,directDestination};

@@ -100,11 +100,14 @@
  const emptyPage=()=>root.location.pathname===emptyPath
   &&!root.location.search&&!root.location.hash&&!root.history?.state;
  function initialDates({from,to}){
-  const day=(value,month)=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month,timeZone:'UTC'})
-   .format(new Date(value+'T12:00:00Z')).replace('.','');
-  if(from.slice(0,7)===to.slice(0,7))return (from===to?'':Number(from.slice(8))+'–')+day(to,'long');
-  const label=value=>day(value,'short')+(from.slice(0,4)===to.slice(0,4)?'':' '+value.slice(0,4));
-  return label(from)+' — '+label(to);
+  // Disabled server placeholders must not turn a malformed or rolled
+  // over date into permission to submit an unseen trip.
+  const first=new Date(from+'T12:00:00Z'),last=new Date(to+'T12:00:00Z');
+  if(!(first<=last)||first.toISOString().slice(0,10)!==from||last.toISOString().slice(0,10)!==to)return '';
+  const day=(date,month)=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month,timeZone:'UTC'}).format(date).replace('.','');
+  if(from.slice(0,7)===to.slice(0,7))return (from===to?'':first.getUTCDate()+'–')+day(last,'long');
+  const label=value=>day(value,'short')+(first.getUTCFullYear()===last.getUTCFullYear()?'':' '+value.getUTCFullYear());
+  return label(first)+' — '+label(last);
  }
  function leaveHome(search,stars){
   const input=new URLSearchParams({scenario:live.scenario,...search,ages:search.ages.join(',')});
@@ -183,7 +186,9 @@
    if(!home&&(!root.AnyTourPrototypeSearchLifecycleV1||!root.AnyTourPublicAnalyticsV1))return;
    // The server placeholder "Выбрать даты" must never authorize an unseen trip.
    if(search.adults!==2||search.ages.length||search.minNights!==7||search.maxNights!==7)return;
-   form.querySelector('#dates-label').textContent=initialDates(search);
+   const dates=initialDates(search);
+   if(!dates)return;
+   form.querySelector('#dates-label').textContent=dates;
    form.setAttribute('data-search3-early','');
    form.setAttribute('aria-busy','false');
    for(const node of pickers)node.disabled=false;

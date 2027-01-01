@@ -621,11 +621,13 @@ class PublicEntryTest(unittest.TestCase):
         def stamp(name, scope, owners):
             target = self.visual / name
             pins = " ".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in owners)
-            target.write_text("/* Search3 " + scope + " " + pins + " */\n'use strict';\n")
+            body = (b"\n;\n".join(owner.read_bytes() for owner in owners)
+                    if scope in ("profiles", "calendarreceipt") else b"'use strict';\n")
+            target.write_bytes(f"/* Search3 {scope} {pins} */\n".encode() + body)
             return target
 
         app, config, bridge, view = [self.visual / name for name in
-                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v3.js")]
+                                     ("app.js", "public-config-v1.js", "live-bridge.js", "tour-view-v4.js")]
         view.write_text("window.AnyTourSelectedViewV1={};")
         # Earlier tabs keep the V2 URL. It must not satisfy a V3 proof.
         (self.visual / "tour-view-v2.js").write_bytes(view.read_bytes())
@@ -641,7 +643,7 @@ class PublicEntryTest(unittest.TestCase):
             self.assertEqual(status["status"], 200)
             self.assertEqual(html.count("/visual-search/public-app-v1.js?"), 1 if query else 2)
             self.assertNotIn("/visual-search/app.js?", html)
-            self.assertNotIn("tour-view-v3.js", html)
+            self.assertNotIn("tour-view-v4.js", html)
             self.assertNotIn("/prototype-search/messenger-", html)
         for owner in owners:
             original = owner.read_bytes()
@@ -670,6 +672,95 @@ class PublicEntryTest(unittest.TestCase):
                     self.assertIn("/prototype-search/data.js?", html)
                 finally:
                     owner.write_bytes(original)
+
+        # Packing is optional even with a matched adapter and controller.
+        parents = [self.root / name for name in ("search3-canonical-profiles-v1.js", "search3-local-db-provider-v1.js")]
+        bundle = stamp("public-profiles-v1.js", "profiles", parents)
+        separate = ["/" + path.name for path in parents]
+        packed = "/visual-search/" + bundle.name
+        controller = self.visual / "public-app-v1.js"
+
+        def check_profiles(combined, paired=True):
+            data = "/visual-search/public-data-v1.js" if paired else "/prototype-search/data.js"
+            for query in ("", "utm_source=ads", "searched=0", "searched=1", "country=4&searched=1"):
+                receiver = query in ("searched=1", "country=4&searched=1")
+                expected = [packed] if combined and receiver else separate
+                uri = "/poisk-turov/" + ("?" + query if query else "")
+                html, status = self.render(query=query, uri=uri)
+                self.assertEqual(status["status"], 200)
+                tags = [attrs for tag, attrs in Page(html).nodes if tag == "script" and attrs.get("src")]
+                paths = [attrs["src"].split("?")[0] for attrs in tags]
+                self.assertEqual("/visual-search/public-app-v1.js" in paths, paired)
+                self.assertEqual([p for p in paths if p in [packed, *separate]], expected)
+                index = paths.index(data)
+                self.assertEqual(paths[index - len(expected):index], expected)
+                for attrs, path in zip(tags[index - len(expected):index], expected):
+                    self.assertIn("defer", attrs)
+                    digest = hashlib.sha256((self.root / path.lstrip("/")).read_bytes()).hexdigest()
+                    self.assertEqual(attrs["src"], path + "?v=" + digest[:12])
+
+        check_profiles(True)
+        for target in [*parents, bundle, adapter, controller]:
+            with self.subTest(replaced=target.name):
+                original = target.read_bytes()
+                try:
+                    target.write_bytes(original + b"!" if target in parents else b"partial")
+                    check_profiles(False, target in [*parents, bundle])
+                    if target not in parents:
+                        target.unlink()
+                        check_profiles(False, target == bundle)
+                finally:
+                    target.write_bytes(original)
+
+        # The two data decorators are independent of profile packing. The
+        # first wraps the adapter, the second records results before binding.
+        decorators = [self.root / "prototype-search" / name
+                      for name in ("calendar-exact-hotel-v1.js", "source-receipt-v1.js")]
+        pair = stamp("public-calendar-receipt-v1.js", "calendarreceipt", decorators)
+        joined = "/visual-search/" + pair.name
+        individual = ["/prototype-search/" + file.name for file in decorators]
+
+        def check_decorators(combined, paired=True):
+            data = "/visual-search/public-data-v1.js" if paired else "/prototype-search/data.js"
+            for query in ("", "utm_source=ads", "searched=0", "country=4&searched=1"):
+                expected = [joined] if combined and query in ("", "country=4&searched=1") else individual
+                html, status = self.render(query=query)
+                self.assertEqual(status["status"], 200)
+                tags = [attrs for tag, attrs in Page(html).nodes if tag == "script" and attrs.get("src")]
+                paths = [attrs["src"].split("?")[0] for attrs in tags]
+                index = paths.index(data) + 1
+                self.assertEqual([p for p in paths if p in [joined, *individual]], expected)
+                self.assertEqual(paths[index:index + len(expected) + 1],
+                                 [*expected, "/prototype-search/search-lifecycle-v1.js"])
+                for attrs, path in zip(tags[index:], expected):
+                    self.assertIn("defer", attrs)
+                    digest = hashlib.sha256((self.root / path.lstrip("/")).read_bytes()).hexdigest()
+                    self.assertEqual(attrs["src"], path + "?v=" + digest[:12])
+
+        check_decorators(True)
+        # The header can survive a truncated or otherwise interrupted copy.
+        for target, check in [(pair, check_decorators), (bundle, check_profiles)]:
+            original = target.read_bytes()
+            for damaged in (original[:-1], original[:-1] + bytes([original[-1] ^ 1]), original + b"!"):
+                with self.subTest(damaged_pair=target.name, length=len(damaged)):
+                    try:
+                        target.write_bytes(damaged)
+                        check(False)
+                    finally:
+                        target.write_bytes(original)
+        for target in [*decorators, pair, controller, bundle]:
+            with self.subTest(calendar_owner=target.name):
+                original = target.read_bytes()
+                try:
+                    target.write_bytes(b"partial")
+                    check_decorators(target == bundle, target != controller)
+                    if target == pair:
+                        target.unlink()
+                        check_decorators(False)
+                finally:
+                    target.write_bytes(original)
+        self.profile("review")
+        self.assertNotIn(joined, self.render()[0])
 
     def test_compact_contact_only_on_matched_public_live_search(self):
         contact = self.visual / "public-contact-v1.js"

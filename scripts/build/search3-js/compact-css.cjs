@@ -104,30 +104,41 @@ const excludedHomeSelectors = new Set([
   ':is(#result-calendar-compact-note,#result-calendar-compact-day)',
   '#search-form.search-form-next .inline-search-fields:not(:empty)+.inline-search-fields:not(:empty)',
   '.best-tour-meta span+span:before',
+  '.mobile-bottom>button+button',
   '.search-status-compact p+.search-status-actions',
   '.starting-price>.starting-from+strong'
 ]);
 
 // Both empty forms open button pickers. Their only native select (#origin)
 // lives directly under #search-form, outside either field wrapper. Keep the
-// independent mobile control sheet and any unreviewed base revision intact.
+// remaining mobile controls and any unreviewed revision intact.
 const legacyPickerSelectors = new Set([
   '.field-control select', '.search-secondary label', '.search-secondary select', '.search-secondary select option'
 ]);
 
-const buttonFormStamp = '/* Search3 home c6048453e54e5c198429f1c4291ff0e1919f5cbf308ff0c1d27e4e3c4008547b */\n';
+const buttonFormStamp = '/* Search3 home d1fad7f9bbec35194f9f6c4d8b1781a63d5bfb7678c44f1153dd4f40d8acdf7f */\n';
 
 // The busy, server-rendered fields only use the InterHome subsets. Avoid
 // looking up the overlapping full family for each fallback size and weight.
 // Restore the regular stack as soon as editing is available, even on error.
 // Desktop can skip offscreen landing sections just as the mobile page does.
-const firstPaint = '@media screen{body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}}'
-  + '@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
+const homeSections = '@media screen and (min-width:761px){.at-home-page :is(.home-season-grid,#how,#contacts,.ds2-site-footer)'
   + '{content-visibility:auto;contain-intrinsic-block-size:auto 240px}.at-home-page .ds2-site-footer{contain-intrinsic-block-size:auto 440px}}';
+
+const firstPaint = '@media screen{body:has(#search-form[data-search3-empty][aria-busy=true]){--at-font:InterHome,sans-serif}}'
+  + homeSections;
+
+// Only the direct search lacks the landing sections. Keep the font rule
+// and refuse to trim an unreviewed sheet or a modified trailing block.
+function directFormCSS(code) {
+  return code.startsWith(buttonFormStamp) && code.endsWith(firstPaint)
+    ? code.slice(0, -homeSections.length) : code;
+}
 
 function compactHomeCSS(code) {
   // Never apply the specialization to the full shared stylesheet.
   if (!/^\/\* Search3 home [0-9a-f]{64} \*\/\n/.test(code)) return code;
+  const mobileForm = code.startsWith('/* Search3 home 73d12080717fa31a91a7292b9728ab5f9ae60a3fce97286dcc23f93041e43c1d */\n');
   const buttonForm = code.startsWith(buttonFormStamp);
   if (buttonForm && code.endsWith(firstPaint)) code = code.slice(0, -firstPaint.length);
   const tree = css.parse(code, { ...strict, positions: true });
@@ -135,11 +146,15 @@ function compactHomeCSS(code) {
     // Test only immediate nodes, never arguments of :not(), :is() or :has().
     // A following sibling may be a different component, so keep its rule.
     const nodes = selector.children.toArray();
-    if (buttonForm && nodes[0]?.type === 'ClassSelector'
+    if (mobileForm && nodes[0]?.type === 'ClassSelector' && nodes[0].name === 'flex-dates'
+        && css.generate(selector) === '.flex-dates button') return true;
+    if ((buttonForm || mobileForm) && nodes[0]?.type === 'ClassSelector'
         && (nodes[0].name === 'field-control' || nodes[0].name === 'search-secondary')
         && legacyPickerSelectors.has(css.generate(selector))) return true;
     // These exact selectors require results or a messenger contact panel.
     // Preserve other :has() arguments and every mixed form selector.
+    if (nodes[0]?.type === 'IdSelector' && nodes[0].name === 'modal-footer'
+        && css.generate(selector) === '#modal-footer button[form="prototype-lead-form"]') return true;
     if (selector.children.first?.name === 'body' || nodes[0]?.type === 'AttributeSelector') {
       const key = css.generate(selector);
       if (key === 'body:has(.compare-tray:not([hidden])) .toast' || key === '[data-messenger-phone-submit][hidden]') return true;
@@ -165,6 +180,13 @@ function compactHomeCSS(code) {
         const inner = project(node.block, content, b - 1);
         if (inner.trim() || text.includes('/*')) output += code.slice(a, content) + inner + '}';
       } else if (node.type === 'Rule' && node.prelude?.type === 'SelectorList' && !text.includes('/*')) {
+        // The reviewed mobile list includes a :first-child alongside
+        // the obsolete trigger. Preserve both live selectors exactly.
+        if (mobileForm && text === '.quick-category legend,\n  .quick-field > span:first-child,\n  .intro .more-filters{font-size:14px}') {
+          output += '.quick-category legend,\n  .quick-field > span:first-child{font-size:14px}';
+          offset = b;
+          continue;
+        }
         const selectors = node.prelude.children.toArray();
         const kept = selectors.filter(s => !excludedFromHome(s));
         // A single unsupported selector can invalidate the entire list.
@@ -342,7 +364,11 @@ function compactFormDeclarations(code) {
       // Compare literal tokens within the two-sheet entry only. Match
       // :root as a complete rule so custom-property fallbacks stay intact.
       const initial = combined && rule.loc.end.offset <= boundary;
-      const members = combined && rule.prelude.children.toArray().map(text);
+      const members = (buttonForm || combined) && rule.prelude.children.toArray().map(text);
+      // The pinned picker uses grouped rules for widths, label sizes and
+      // radii. A group covers a previous rule only if every selector is
+      // covered at equal priority by a supported literal in the same scope.
+      const grouped = buttonForm && simpleList(members);
       const copyKey = (name, d) => JSON.stringify([media, name, name === ':root' ? text(rule) : text(d)]);
       if (combined && rule.loc.start.offset > boundary
           && (selector === ':root' || members.length > 1 && simpleList(members))) {
@@ -371,6 +397,10 @@ function compactFormDeclarations(code) {
           const shorthand = /^(border)-(?:right|bottom|color)$|^(margin)-(?:left|top|bottom)$/.exec(d.property);
           if (shorthand && [media, []].some(scope => seen.has(
             JSON.stringify([scope, owner, shorthand[1] || shorthand[2], d.important])))) return false;
+        }
+        if (grouped && members.every(name => covered(media, name) || media.length && covered([], name))) return false;
+        if (grouped && members.length > 1 && stable(d.property, text(d.value))) {
+          for (const name of members) seen.add(JSON.stringify([media, name, d.property, d.important]));
         }
         if (!d.property.startsWith('--')) repeated.add(exact);
         if (stable(d.property, text(d.value))) seen.add(key);
@@ -474,4 +504,4 @@ function compactCSS(code) {
   return Buffer.byteLength(output) < Buffer.byteLength(code) ? output : code;
 }
 
-module.exports = { compactFormDeclarations, compactCSS, compactHomeCSS, printCSS, parsed, groupAdjacentMedia };
+module.exports = { directFormCSS, compactFormDeclarations, compactCSS, compactHomeCSS, printCSS, parsed, groupAdjacentMedia };

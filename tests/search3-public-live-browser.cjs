@@ -28,7 +28,7 @@ const homeStylePaths=new Set(['/design-system-v2.css','/home-v1.css','/site-foot
 const phone=['/lead-search-context.js','/visual-search/lead-runtime-v1.js','/prototype-search/lead.js'];
 const contactPath='/visual-search/public-contact-v1.js';
 const publicDataPath='/visual-search/public-data-v1.js';
-const liveAppPath='/visual-search/public-app-v1.js',tourViewPath='/visual-search/tour-view-v3.js';
+const liveAppPath='/visual-search/public-app-v1.js',tourViewPath='/visual-search/tour-view-v4.js';
 const split=files.has(liveAppPath)&&files.has(tourViewPath);
 if(split)lazy.push(tourViewPath);
 const contactOwners=['/prototype-search/messenger-context-v1.js','/prototype-search/messenger-flow-v1.js'];
@@ -39,7 +39,20 @@ const liveInitial=initial.filter(f=>!phone.slice(0,2).includes(f)&&!(bundled&&co
 assert.equal(liveInitial.length,bundled?18:20);
 const homeVariants=['/visual-search/home-form-v1.js','/visual-search/home-data-v1.js','/visual-search/home-form-v1.css','/visual-search/home-mobile-v1.css'];
 const searchVariants=['/visual-search/search-form-v1.js','/visual-search/search-data-v1.js'];
-const staticPaths=new Set([...initial,...liveInitial,contactPath,...homeVariants,...searchVariants.filter(file=>files.has(file)),...lazy,...manifest.graph.styles.map(resourcePath),
+// The receiver substitutes packed owner pairs only after a handoff.
+// Check both body and order before admitting their exact paths to the fixture.
+const pairs=[];
+for(const [target,scope,first,second] of [
+ ['/visual-search/public-profiles-v1.js','profiles','/search3-canonical-profiles-v1.js','/search3-local-db-provider-v1.js'],
+ ['/visual-search/public-calendar-receipt-v1.js','calendarreceipt','/prototype-search/calendar-exact-hotel-v1.js','/prototype-search/source-receipt-v1.js']
+]){
+ if(!files.has(target))continue;
+ const expected='/* Search3 '+scope+' '+files.get(first).sha256+' '+files.get(second).sha256+' */\n'
+  +fs.readFileSync(path.join(site,first),'utf8')+'\n;\n'+fs.readFileSync(path.join(site,second),'utf8');
+ assert.equal(sha(expected),files.get(target).sha256,target+' preserves its two owners');
+ pairs.push(target);
+}
+const staticPaths=new Set([...pairs,...initial,...liveInitial,contactPath,...homeVariants,...searchVariants.filter(file=>files.has(file)),...lazy,...manifest.graph.styles.map(resourcePath),
  ...[...files.keys()].filter(file=>file.startsWith('/visual-search/assets/')),
  ...(manifest.shared_ui?.enabled?['/images/logo.svg',...homeStylePaths,'/home-hero-v1.jpg',
    ...['/home-hero-v1-680.jpg','/home-hero-v1-680.avif','/home-hero-v1-1100.avif'].filter(f=>files.has(f))]:[])]);

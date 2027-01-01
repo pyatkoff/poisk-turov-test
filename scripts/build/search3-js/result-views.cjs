@@ -33,7 +33,8 @@ const actions=[
  'renderMoreOfferGroup','renderOfferGroup','confirmTour',
  'calendarStripEntries','refreshSavedView','toggleFavorite',
  'resultInventory','setCardThumbState','setHotelProfilePhotoState','updateCardPhotoState',
- 'syncDrawerViewport','syncPriceViewport',
+ 'syncDrawerViewport','syncPriceViewport','renderResultSummary',
+ 'updateMealCounts','renderMealInventory','renderBudgetInventory',
  ...selectedHelpers
 ];
 
@@ -291,7 +292,7 @@ function offerFunctions(source){
   'flightDateText','flightLabel','needsRefresh','offerActionLabel','refreshOfferActionLabel',
   'refreshOfferNotice','cachedPriceNote','priceNote','cardPriceNote','offerMetaNote',
   'roomLabel','ratingText','flightPairFor','offerGroupKey','sharedOfferNote',
-  'offerCountText','offerSearchContext','byId'
+  'offerCountText','offerSearchContext','byId','countMatchingHotels'
  ]);
  const tree=require('acorn').parse(source,{ecmaVersion:2022});
  const body=tree.body.at(-1).expression.callee.body.body;
@@ -312,6 +313,8 @@ function offerFunctions(source){
 // The filter drawer and the two price footers can only be opened after
 // mounting results. Leave keyboard handling for the form in the entry and
 // keep the exact order of DOM reads and writes once the view is connected.
+const applicationViewport="application=['selected-tour','provider-application','anex-application'].includes(modalType)&&!!m.querySelector('#prototype-lead-form')";
+const consentViewport=`const agreement=m.classList.contains('application-dialog')&&field.matches('input[type="checkbox"][name="consent"]');`;
 function viewportProjection(code,home=false){
  const start=code.indexOf('function syncDestinationViewport(){');
  if(home&&start<0)return code;
@@ -324,8 +327,39 @@ function viewportProjection(code,home=false){
  const price=owner.indexOf(' // When the fixed price consumes');
  const focus=owner.indexOf(' if(m.open&&(v?.scale||1)<=1.01){');
  const view=home?'':'function syncDrawerViewport(v){'+owner.slice(drawer,shared)+'}\nfunction syncPriceViewport(m){'+owner.slice(price,focus)+'}\n';
- return code.slice(0,start)+owner.slice(0,drawer)+(home?'':' syncDrawerViewport(v);\n')+
-  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+owner.slice(focus)+view+code.slice(end);
+ const dialog=owner.slice(0,drawer);
+ // The home form navigates on submit. It never mounts the contact form.
+ const prefix=home?dialog.replace(applicationViewport,'application=false'):dialog;
+ const fields=home?owner.slice(focus).replace(consentViewport,'const agreement=false;'):owner.slice(focus);
+ return code.slice(0,start)+prefix+(home?'':' syncDrawerViewport(v);\n')+
+  owner.slice(shared,price)+(home?'':' syncPriceViewport(m);\n')+fields+view+code.slice(end);
+}
+// The guarded public controller renders only messenger actions in the
+// contact dialog. Neither a lead form nor its phone field can consume
+// viewport space. Keep the separate price handling in the tour dialog.
+function messengerViewport(source,replaceOnce){
+ if(!source.includes("window.V2_CONFIG.search3ContactMode!=='messenger-only'")||
+    !source.includes("throw Error('Search3 LIVE build mismatch');const homeFormOnly=false;"))
+  throw Error('Messenger viewport requires the LIVE contact guard');
+ source=replaceOnce(source,applicationViewport,'application=false');
+ source=replaceOnce(source,consentViewport,'const agreement=false;');
+ return replaceOnce(source,
+  `const price=m.querySelector('.footer-total'),phone=body.querySelector('[name="phone"]');
+  if(price&&phone&&body.clientHeight>0&&price.getBoundingClientRect().height>0){`,
+  'if(false){');
+}
+function withoutPreviewStatus(source){
+ const assert=require('node:assert/strict');
+ // The public renderer removes the prototype tools, including on the
+ // full LIVE receiver. Preserve the status UI in the prototype itself.
+ const listener="window.addEventListener('anytour:data-status',()=>updateFixtureDescription());";
+ const init=source.indexOf('async function bootRealData(){');
+ const done=source.indexOf("document.addEventListener('click'",init);
+ const bootBody=source.slice(init,done);
+ assert(init>=0&&done>init&&bootBody.split('updateFixtureDescription();').length===4&&
+  source.split(listener).length===2,'review prototype description owner');
+ return (source.slice(0,init)+bootBody.replaceAll('updateFixtureDescription();','void 0;')+source.slice(done))
+  .replace(listener,'');
 }
 // The two empty LIVE forms can have a validated, editable preview before
 // their controller arrives. Never reset that country to the placeholder or
@@ -333,16 +367,7 @@ function viewportProjection(code,home=false){
 // A slow read, retry, changed route or submitted preview keeps the busy UI.
 function formHandoff(source){
  const assert=require('node:assert/strict');
- // The public renderer removes the prototype tools. Skip their status
- // listener and the three boot-time descriptions. The full app retains both.
- const listener="window.addEventListener('anytour:data-status',()=>updateFixtureDescription());";
- const init=source.indexOf('async function bootRealData(){');
- const done=source.indexOf("document.addEventListener('click'",init);
- const bootBody=source.slice(init,done);
- assert(init>=0&&done>init&&bootBody.split('updateFixtureDescription();').length===4&&
-  source.split(listener).length===2,'review prototype description owner');
- source=(source.slice(0,init)+bootBody.replaceAll('updateFixtureDescription();','void 0;')+source.slice(done))
-  .replace(listener,'');
+ source=withoutPreviewStatus(source);
  const start=source.indexOf('function updateSearchUI(deferCompact=false){');
  const end=source.indexOf('function renderCatalogError(',start);
  const boot="$$('[data-action=\"retry-catalog\"]').forEach(button=>button.disabled=true);updateSearchUI();";
@@ -387,10 +412,10 @@ function initialFormWork(code,home=false){
  // hotel identity checks, cancellation and the complete server response.
  // Start the timer before painting "searching" so a slow frame counts
  // towards the typing delay. Paste and explicit retries still run at once.
- change("generation};renderDestination();\n const current=()=>{const parent=modalHistory.at(-1)",
+ change("generation};renderDestination(delay===100);\n const current=()=>{const parent=modalHistory.at(-1)",
   "generation};\n const current=()=>{const parent=modalHistory.at(-1)");
  change(" },delay);\n}\nfunction appliedDestination()",
-  " },delay===100&&q.length>=5?60:delay);renderDestination();\n}\nfunction appliedDestination()");
+  " },delay===100&&q.length>=5?60:delay);renderDestination(delay===100);\n}\nfunction appliedDestination()");
  // Let native lazy loading discover the first indexed row during insertion.
  // Additional pages never compete with it. Avoid a simultaneous JPEG src:
  // changing it on a WebP failure can cause a second request for the same set.
@@ -526,14 +551,45 @@ function initialFormWork(code,home=false){
  }
  return code;
 }
+// The pickers stay interactive on an empty form. Their counts and price
+// suggestions need the result inventory. Before mount the action proxies
+// return undefined. The normal render refreshes any open picker on mount.
+function deferPickerInventory(code,replaceOnce){
+ const waiting="preview.textContent='Количество отелей появится вместе с результатами.';";
+ const meal=' const count=selectedCount??countMatchingHotels(model),complete=responseFor(state.search).phase===\'complete\';';
+ code=replaceOnce(code,meal,
+  ' if(!renderMealInventory(model,selectedCount,preview))'+waiting+
+  '\n}\nfunction renderMealInventory(model,selectedCount,preview){\n'+meal);
+ const mealEnd=" preview.classList.toggle('meal-preview-empty',count===0);";
+ code=replaceOnce(code,mealEnd,mealEnd+'\n return true;');
+ const budget=' const model={...appliedFilterModel(),filters:{...pickerFilters(),min,max}};';
+ const args='min,max,preview,recovery,apply,priceScope';
+ code=replaceOnce(code,budget,
+  ' if(!renderBudgetInventory('+args+'))'+waiting+
+  '\n}\nfunction renderBudgetInventory('+args+'){\n'+budget);
+ code=replaceOnce(code,"Количество появится по мере загрузки.';return;}",
+  "Количество появится по мере загрузки.';return true;}");
+ return replaceOnce(code,'recovery.hidden=false;\n }\n}\nfunction openBudget(',
+  'recovery.hidden=false;\n }\n return true;\n}\nfunction openBudget(');
+}
 async function splitResults({start,app,resultOwner=app,compact,partition,replaceOnce,hash,panel,flight}){
- start=viewportProjection(start);
+ start=deferPickerInventory(start,replaceOnce);
+ start=messengerViewport(viewportProjection(start),replaceOnce);
  start=offerFunctions(deferResultHistory(start,replaceOnce));
  start=deferHotelActions(deferPanel(start,replaceOnce),replaceOnce);
  // On this empty LIVE route only, beforeResults owns every pre-mount
  // transition. The full list sort and paint are needed only after mount.
  start=replaceOnce(start,'function renderResults(options={}){',
   'function renderResults(options={}){if(!beforeResults(options))renderReadyResults(options);}\nfunction renderReadyResults(options){');
+ // Only the pristine heading exists before mount. Keep its text here and
+ // move provider status, partial-delivery and count formatting together.
+ // The incremental summary callback also requires a painted result status.
+ const empty="$('#results-summary').textContent=";
+ const prompt="'Задайте направление, даты и состав туристов — предложения появятся после поиска.'";
+ start=replaceOnce(start,empty+'pristine?'+prompt+':',empty);
+ start=replaceOnce(start,'failed=!pristine&&!items.length&&resultDeliveryState(', 'failed=!items.length&&resultDeliveryState(');
+ start=replaceOnce(start,'renderResultSummary(items,total,pristine);',
+  'if(pristine)'+empty+prompt+';else renderResultSummary(items,total,false);');
  // Include controller references in the partition graph. Its real arguments
  // (view hash and bindings) only become available after partitioning.
  const anchor='const popularity=window.AnyTourHotelPopularityV1;';
@@ -543,7 +599,7 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
  if(/AnyTourFlight(?:DisplayV1|PickerV18)|flightDateText\s*\(/.test(core))throw Error('Unexpected early flight dependency');
  const version=hash(JSON.stringify([hash(resultOwner),hash(panel),hash(flight),bind,args,actions]));
  const view=panel+'\n;\n'+flight+'\n;\n'+await compact("'use strict';window.AnyTourResultViewV1=Object.freeze({version:'"+version+"',create:"+bind+"});");
- const url="visualResource('result-view-v3.js')+'?v="+hash(view).slice(0,12)+"'";
+ const url="visualResource('result-view-v5.js')+'?v="+hash(view).slice(0,12)+"'";
  const install='panel=>{resultPanel=panel;({facetQueries,expandedFilterSections}=panel);}';
  const controller='const [beforeResults,'+actions.slice(1).join(',')+']=('+resultController.toString()+')("'+version+'",'+url+','+actions.length+',create=>create('+args+'),'+install+');';
  let initial=formHandoff(replaceOnce(fixedModalState(core),marker,controller));
@@ -558,4 +614,4 @@ async function splitResults({start,app,resultOwner=app,compact,partition,replace
   'updateSearchUI();collapseSearch();if(saved&&!renderedSearchStatus)renderResults();else{renderFilters();updateURL();}');
  return {app:'/* Search3 entryapp '+hash(app)+' '+hash(panel)+' '+hash(flight)+' '+hash(view)+' */\n'+await compact(initialFormWork(initial),true),view,version,moved:[...moved]};
 }
-module.exports={initialFormWork,formHandoff,viewportProjection,splitResults,deferHotelActions,fixedModalState};
+module.exports={initialFormWork,formHandoff,withoutPreviewStatus,viewportProjection,messengerViewport,splitResults,deferHotelActions,fixedModalState};

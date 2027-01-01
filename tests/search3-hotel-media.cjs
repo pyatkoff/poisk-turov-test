@@ -138,3 +138,31 @@ test('reject corrupt, undersized, non-JPEG and symlink cache entries before publ
  fs.symlinkSync(cached(cache,b),file);
  await assert.rejects(build([a],cache,path.join(root,'link')),/Unsafe cached photo/);
 });
+test('picker export is offline, complete, immutable and keyed by exact URL',async t=>{
+ const {buildSuggestions}=require('../scripts/build/search3_hotel_suggestions.cjs');
+ const {root,cache,out}=fixture(t);
+ const first=await jpeg();
+ for(const url of [a,b])fs.writeFileSync(cached(cache,url),first);
+ const stats=await buildSuggestions([b,a,a],cache,out);
+ assert.deepEqual([stats.urls,stats.sets,stats.webp],[2,1,2]);
+ const file='hotel-suggestions-v1.json';
+ const projection=JSON.parse(fs.readFileSync(path.join(out,file),'utf8'));
+ assert.deepEqual(Object.keys(projection),[a,b].sort());
+ assert.match(projection[a],digestPattern);
+ assert.equal(projection[b],projection[a]);
+ assert.equal(projection[a+'?v=1'],undefined);
+ assert.equal(fs.readdirSync(out).length,3);
+ for(const w of [64,128]){
+  const buf=fs.readFileSync(path.join(out,'hotel-'+projection[a]+'-'+w+'.webp'));
+  assert.equal(buf.length,stats.sizes[w]);
+  const {format,width,height}=await sharp(buf).metadata();
+  assert.deepEqual([format,width,height],['webp',w,w]);
+ }
+ await assert.rejects(buildSuggestions([a],cache,out),/new output directory/);
+ const next=path.join(root,'next');
+ await assert.rejects(buildSuggestions([a,unknown],cache,next),/Incomplete cached set/);
+ await assert.rejects(buildSuggestions([a+'?version=1'],cache,next),/canonical/);
+ await assert.rejects(buildSuggestions([],cache,next),/non-empty/);
+ assert.equal(fs.existsSync(next),false);
+ assert.deepEqual(fs.readdirSync(root).sort(),['cache','out']);
+});

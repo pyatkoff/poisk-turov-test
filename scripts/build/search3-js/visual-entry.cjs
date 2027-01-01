@@ -176,7 +176,7 @@ function stylesheetInventory(root){
  return {initial};
 }
 // A bounded artifact allowlist, never a source/API edit. Other assets keep names.
-const privateBindingAssets=new Set(['visual-search/app.js','tour-controller-v4.js','prototype-search/data.js',
+const privateBindingAssets=new Set(['visual-search/app.js','visual-search/public-config-v1.js','tour-controller-v4.js','prototype-search/data.js',
  'search3-local-db-provider-v1.js','visual-search/local-db-parser.js','visual-search/flight-picker-v18.js',
  'visual-search/public-url-v1.js','visual-search/public-bootstrap-v1.js',
  'prototype-search/calendar-exact-hotel-v1.js','prototype-search/source-receipt-v1.js']);
@@ -201,11 +201,15 @@ function formLoaderHints(code){
 // The landing form hydrates only #search-form and #modal. These eight
 // paths belong to other views. Keep the complete table if the controller,
 // the markup or the set of icons injected by PHP changes.
-function homeIcons(code,html,php){
+function projectLanding(code,html,php){
  const iconLines=php.split('\n').filter(line=>line.includes('data-icon')).map(line=>line.trim());
- if(hash(code)!=='13600dd78559b7ce952955a60e91bffe0a34f407c00cdb5b720fc79382cb6a38'
+ if(hash(code)!=='55dc715cb9bd9831ab258ba2edeac7d4bad18074ff64c6b8a811e960254eee9c'
     ||hash(html)!=='96091fb0fed9e6c097fb4f91855e840249b91461e7a4eb791b7efed6111cc996'
     ||hash(iconLines.join('\n'))!=='7ba05a83589d3c8a186e49132a219c9d976cbd25946b69f74c8e3cf005713aa8')return code;
+ // On this pinned navigation-only controller every reachable write to
+ // hasSearched is false. Leave writes and the explicit searched=1 handoff
+ // intact. A different owner must be reviewed before folding any reads.
+ code=code.replace(/(?<!\.)\bstate\.hasSearched\b(?!\s*=[^=])/g,'false');
  const start=code.indexOf('{',code.indexOf('const paths ='));
  const table=require('acorn').parseExpressionAt(code,start,{ecmaVersion:2022});
  const omit=new Set(['sort','info','suitcase','heart','sliders','shield','waves','food']);
@@ -232,7 +236,9 @@ async function homeForm(code,appHash,privateNames=[],standalone=false){
  const projected=require('./result-views.cjs').viewportProjection(code,true);
  const input=require('./live-views.cjs').modalForm(projected).replace(calendar,'const omitCalendarPrices='+!standalone+';').replace(binding,`if(!(${condition}))return;const homeFormOnly=true;`);
  const result=await terser.minify(input,{
-  compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
+  compress:{defaults:false,collapse_vars:true,dead_code:true,unused:true,join_vars:true,sequences:true,if_return:true,keep_fnames:true,evaluate:true,conditionals:true,booleans:true,passes:4,
+   ...(!standalone?{inline:true,reduce_funcs:true,arrows:true,computed_props:true,loops:true,switches:true,properties:true,negate_iife:true}:{}),
+   reduce_vars:true,side_effects:true,pure_funcs:formLoaderHints(input)},
   mangle:{toplevel:false,eval:false,properties:false},keep_fnames:keepNames,keep_classnames:true,
   format:{comments:/^!|@(?:license|preserve|cc_on)|copyright|source(?:mapping)?url/i,quote_style:0,keep_numbers:true}
  });
@@ -340,6 +346,12 @@ async function projectedAPI(code,{namespace,names,extra='',scope,hashes,privateN
   assert(input.includes('function publish(recheckedUnion){\n    if(!owner||!context||!activeSearch||!current(activeSearch))return;'),
    'profile refresh must be inert before a search');
   if(scope==='home'&&hashes.length===5){
+   // The pinned, navigation-only HOME adapter is never the receiver or
+   // the preview. Keep its exact HOME guards, omit unrelated fallback paths.
+   const begin=input.indexOf("    if(root.V2_CONFIG?.search3PublicEntry==='live'&&['/poisk-turov/'");
+   const end=input.indexOf('\n  }',begin);
+   assert(begin>0&&end>begin&&input.slice(0,begin).endsWith("    if(homeEntry)return '/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php';\n"));
+   input=input.slice(0,begin)+'    return null;'+input.slice(end);
    const pin=hashes[4];
    assert.match(pin,/^[a-f0-9]{64}$/);
    const url='/search3-canonical-profiles-v1.js?v='+pin.slice(0,12);
@@ -391,7 +403,7 @@ function homeSheet(code){
 // adapter version (hash of the deferred factory, arguments and methods).
 // Unknown owners keep the original compiler, including all diagnostics.
 function inactiveAndromeda({initial,bind}){
- if(hash(initial)!=='943120c292dc91ea2a03eace3eefca231cb365e21651aa2a34d3fb5416f36380')return initial;
+ if(hash(initial)!=='1cb5dfbccd748494f2f998612ffc6b7bb048ce1307270fefa34a1bba1b9763b3')return initial;
  assert(initial.includes('async function enrichAndromeda(run,p){\n    const url=null;\n    if(!url||!current(run))'));
  assert(initial.includes('const base=andromedaQuoteRequest(o);\n    const url=null;\n    if(!base||!url)throw'));
  assert.deepEqual(bind.match(/safeQuoteFailureReason\([^)]*\)/g),["safeQuoteFailureReason('anex',payload?.data?.reason)"]);
@@ -411,10 +423,26 @@ function inactiveAndromeda({initial,bind}){
   // The selected factory still uses the original ANEX allowlist.
   .replace("]:provider==='andromeda'?[","]:false?[");
 }
+const publicConfigHash='28d4f9e159db4ddf3e42864ae8a291235c05cb86a89d4397164ec9880153a284';
+// The reviewed PHP entry selects public-data only for the in-page search.
+// The two navigation-only forms have their own adapters. Keep their branches
+// on unknown templates, configs or post-partition sources.
+function searchDataProjection(split,liveBootstrap,config){
+ const source=inactiveAndromeda(split);
+ if(source===split.initial||!liveBootstrap||config?.source_sha256!==publicConfigHash)return source;
+ const start=source.indexOf('    const homeEntry='),end=source.indexOf("    if(root.V2_CONFIG?.search3PublicEntry==='live'",start);
+ assert(start>0&&end>start,'home content endpoint boundary changed');
+ const result=(source.slice(0,start)+source.slice(end))
+  .replace("(root.AnyTourPublicConfigV1.entry==='home'&&publicHomeForm()?'/':'/poisk-turov/')","'/poisk-turov/'")
+  .replace('const homeForm=publicHomeForm();','const homeForm=false;')
+  .replace('if(publicHomeForm()){','if(false){');
+ assert(!result.includes('publicHomeForm()')&&!result.includes('homeEntry'));
+ return result;
+}
 // Public config fixes both Andromeda URLs to null. Only this derivative is
 // tied to that config and the complete adapter. Keep the original API and
 // its skipped-source and expired-quote paths, including their async behavior.
-async function publicData(code,hashes,privateNames=[]){
+async function publicData(code,hashes,privateNames=[],liveBootstrap,config){
  const search="nativeEndpoint(root.V2_CONFIG&&root.V2_CONFIG.andromedaApi,'/_preview/search3-anex-candidate/api-andromeda-search3-preview.php')";
  const quote="nativeEndpoint(root.V2_CONFIG&&root.V2_CONFIG.andromedaQuoteApi,'/_preview/search3-anex-candidate/api-andromeda-quote-preview.php')";
  const continuation='const andromedaUrl=andromedaCan\n        ?'+search+'\n        :null;';
@@ -446,7 +474,7 @@ async function publicData(code,hashes,privateNames=[]){
  };
  // Keep the deferred identity computed from the same unprojected owner.
  // The served data and both controller headers always use actual bytes.
- const original=await emit(split.initial),projected=inactiveAndromeda(split);
+ const original=await emit(split.initial),projected=searchDataProjection(split,liveBootstrap,config);
  if(projected===split.initial)return {code:original,split};
  return {code:await emit(projected),split:{...split,viewOwner:hash(original)}};
 }
@@ -458,7 +486,7 @@ const grouped=new Set(['visual-search/app.js','visual-search/public-config-v1.js
 // its private HTTP scope checks. Keep every exported method and its original
 // implementation. Unknown owners and all preview builds keep the full script.
 function publicLocalProvider(source){
- if(hash(source)!=='9db6d964b24d575fd8c0700a8abda7dec2f8db6d0d44cd27e311890ccba1242f')return source;
+ if(hash(source)!=='dda460cd0dc5ac5c77d21ce8e237f37787c72ed631430e3e74b24fbac34d78af')return source;
  const start=source.indexOf('// Compare the complete HTTP intent');
  const api=source.indexOf('const api=Object.freeze({localCandidate,endpoint,offerTour,parse,apply,version:4});');
  const listener=source.indexOf('const lifecycle=root.V2SearchLifecycle');
@@ -466,16 +494,56 @@ function publicLocalProvider(source){
  assert(0<start&&start<api&&api<listener&&listener<end,'LOCAL preview block boundaries changed');
  return source.slice(0,start)+source.slice(api,listener)+source.slice(end);
 }
+// Only the family review page emits data-search3-handoff-prefetch.
+// Keep the live interaction hints, including saveData and the trusted-click
+// guard. Unknown templates and bootstrap revisions retain both paths.
+function publicBootstrap(source,entry){
+ if(hash(entry)!=='d8e50b26ddd807a6e7d8759bceb5343cad132ddd6ae8f3d9bf916ae3b9d2e1da'
+   ||hash(source)!=='825b6b0bd0a2037667fb9ac3460fc1f9cc61f928818ba659114ec1bb5daa6665')return source;
+ const begin=source.indexOf('else if(button&&handoffAssets&&!hints){');
+ const end=source.indexOf('\n }\n function reject(',begin);
+ assert(begin>0&&end>begin,'review handoff prefetch boundary changed');
+ const result=(source.slice(0,begin)+source.slice(end))
+  .replace(',handoffAssets=script?.dataset?.search3HandoffPrefetch','')
+  .replace('(handoffAssets||hints)','hints').replace('(hints||handoffAssets)','hints');
+ assert(!result.includes('handoffAssets')&&result.includes('search3ResultHints'));
+ return result;
+}
+// In-place search never navigates away on early submit. Only specialize
+// the reviewed live pair and a config that sets formOnly on home/standalone.
+// Keep the URL mapper, history guards, analytics wait and lifecycle intact.
+async function directBootstrap(source,owner,config){
+ if(!source||config?.source_sha256!==publicConfigHash)return;
+ const begin=source.indexOf(' const hints=script'),end=source.indexOf(' function reject(',begin);
+ assert(begin>0&&end>begin,'home hints boundary changed');
+ const input=(source.slice(0,begin)+source.slice(end))
+  .replace('const home=cfg.search3FormOnly===true;','const home=false;');
+ const {code}=await terser.minify(input,{
+  compress:{defaults:false,dead_code:true,unused:true,reduce_vars:true,evaluate:true,conditionals:true,
+   join_vars:true,if_return:true,side_effects:true,passes:4},
+  mangle:{properties:false},keep_fnames:retainedNames(owner.private_function_bindings),keep_classnames:true
+ });
+ parsed(code);
+ for(const name of ['search3ResultHints','location.assign','Открываем поиск','Повторить переход'])
+  assert(!code.includes(name),'unexpected home navigation: '+name);
+ for(const name of ['search3Covers','Ищем туры','takeRun','fromLegacy','navigating','AnyTourPublicAnalyticsV1'])
+  assert(code.includes(name),'missing in-page bootstrap: '+name);
+ const proof=hash(owner.sha256+' '+config.sha256+'\n'+code);
+ return '/* Search3 entrybootstrap '+proof+' */\n'+code;
+}
 async function build(root,{publicLive=false}={}){
  root=path.resolve(root);verifyLeadRuntime(root);const graphs=inventory(root),files=[];
- let home,dataSource,leadSource,appSource;
+ let home,dataSource,leadSource,appSource,liveBootstrap;
  for(const src of new Set(Object.values(graphs).flat())){
   const relative=path.posix.normalize(path.posix.join('visual-search',src));
   const input=path.resolve(root,relative);assert(input.startsWith(root+path.sep),'source stays inside payload');
   const source=fs.readFileSync(input,'utf8'),privateFunctions=privateBindingAssets.has(relative),preserveFunctions=observedBindings[relative]||[];
-  const selected=publicLive&&relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
-  const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=grouped.has(relative)?groupBlockConstants(compiled.code):compiled.code,target=relative;
+  const bootstrap=relative==='visual-search/public-bootstrap-v1.js';
+  const selected=!publicLive?source:bootstrap?publicBootstrap(source,fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'))
+   :relative==='search3-local-db-provider-v1.js'?publicLocalProvider(source):source;
+  const compiled=await compileAsset(selected,{privateFunctions,preserveFunctions}),code=(grouped.has(relative)||source!==selected)?groupBlockConstants(compiled.code):compiled.code,target=relative;
   const output=path.join(root,target);fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,code);
+  if(bootstrap&&selected!==source)liveBootstrap=selected;
   if(relative==='visual-search/public-config-v1.js'){
    assert(source.includes('const config=Object.freeze({')&&source.includes('root.V2_CONFIG=config;')
      &&source.includes('andromedaApi:null,andromedaQuoteApi:null,')
@@ -488,7 +556,7 @@ async function build(root,{publicLive=false}={}){
   if(relative==='visual-search/app.js'){
    appSource=source;
    const {initialFormWork,formHandoff}=require('./result-views.cjs');
-   const landing=homeIcons(initialFormWork(formHandoff(source),true),
+   const landing=projectLanding(initialFormWork(formHandoff(source),true),
     fs.readFileSync(path.join(root,'visual-search/index.html'),'utf8'),
     fs.readFileSync(path.join(root,'visual-search/entry-v1.php'),'utf8'));
    const variant=await homeForm(landing,hash(code),compiled.privateNames),target='visual-search/home-form-v1.js';
@@ -502,7 +570,7 @@ async function build(root,{publicLive=false}={}){
    home.standalone={source:relative,source_sha256:hash(source),target:name,sha256:hash(searchForm),
     served:Buffer.byteLength(searchForm),gzip:zlib.gzipSync(searchForm,{level:9}).length};
   }
-  files.push({src,source:relative,target,...(source!==selected?{projection:'public-local-api'}:{}),private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
+  files.push({src,source:relative,target,...(source!==selected?{projection:bootstrap?'live-hints':'public-local-api'}:{}),private_function_bindings:compiled.privateNames,source_sha256:hash(source),sha256:hash(code),raw:Buffer.byteLength(source),served:Buffer.byteLength(code),gzip_before:zlib.gzipSync(source,{level:9}).length,gzip_after:zlib.gzipSync(code,{level:9}).length});
  }
  // Tie the subset to the exact form and lifecycle too. During a rolling
  // deployment an older lifecycle still requires the complete data adapter.
@@ -517,7 +585,7 @@ async function build(root,{publicLive=false}={}){
  }
  const owner=files.find(f=>f.target==='prototype-search/data.js');
  const config=files.find(f=>f.target==='visual-search/public-config-v1.js');
- const {code:publicCode,split:adapter}=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings);
+ const {code:publicCode,split:adapter}=await publicData(dataSource,[owner.sha256,config.sha256],owner.private_function_bindings,liveBootstrap,config);
  const liveData={source:owner.source,source_sha256:owner.source_sha256,target:'visual-search/public-data-v1.js',
   sha256:hash(publicCode),served:Buffer.byteLength(publicCode),gzip:zlib.gzipSync(publicCode,{level:9}).length};
  assert(liveData.gzip<owner.gzip_after*.9,'public data must save at least 10%');
@@ -551,18 +619,42 @@ async function build(root,{publicLive=false}={}){
   fs.readFileSync(path.join(root,'visual-search/flight-picker-v18.js'),'utf8'),adapter,
   retainedNames(appOwner.private_function_bindings.concat(formCallbacks)),
   adapter.viewOwner?parents.map((pin,i)=>i===3?adapter.viewOwner:pin):parents);
- liveData.onDemand={target:'visual-search/tour-view-v3.js',version:adapter.version,moved:adapter.moved};
- function writeView(name,code){
+ liveData.onDemand={target:'visual-search/tour-view-v4.js',version:adapter.version,moved:adapter.moved};
+ function writeView(name,code,parent=appOwner){
   const target='visual-search/'+name;
   fs.writeFileSync(path.join(root,target),code);
-  return {source:appOwner.target,source_sha256:appOwner.source_sha256,target,sha256:hash(code),
+  return {source:parent.target,source_sha256:parent.source_sha256,target,sha256:hash(code),
    served:Buffer.byteLength(code),gzip:zlib.gzipSync(code,{level:9}).length};
  }
+ // Preserve the reviewed IIFEs byte for byte, in their defer order.
+ // Every pair remains optional. The entry verifies both served owners
+ // against the header before substituting their adjacent script tags.
+ function publicPair(name,scope,first,second){
+  const header='/* Search3 '+scope+' '+first.sha256+' '+second.sha256+' */\n';
+  const body=[first,second].map(f=>fs.readFileSync(path.join(root,f.target),'utf8')).join('\n;\n');
+  return writeView(name,header+body,first);
+ }
+ const local=files.find(f=>f.projection==='public-local-api');
+ const publicProfiles=local&&publicPair('public-profiles-v1.js','profiles',
+  files.find(f=>f.target==='search3-canonical-profiles-v1.js'),local);
+ // Both wrappers decorate the public data adapter synchronously. A new
+ // owner could depend on currentScript or a separate task, so fail open
+ // to the original two scripts until its execution order is reviewed.
+ const calendar=files.find(f=>f.target==='prototype-search/calendar-exact-hotel-v1.js');
+ const receipt=files.find(f=>f.target==='prototype-search/source-receipt-v1.js');
+ let publicCalendarReceipt;
+ if(publicLive&&calendar?.source_sha256==='7ae9a24e9bbeb0b7fe93c63b0fa42bb66e339c2c99f1191f331d96cbf919336b'
+    &&receipt?.source_sha256==='c4d15928230208c94b9183db12b3ea0d860babf552efd79c1f4384c69a569ba9'){
+  publicCalendarReceipt=publicPair('public-calendar-receipt-v1.js','calendarreceipt',calendar,receipt);
+ }
  const liveApp=writeView('public-app-v1.js',app);
+ const bootstrapOwner=files.find(f=>f.target==='visual-search/public-bootstrap-v1.js');
+ const direct=await directBootstrap(liveBootstrap,bootstrapOwner,files.find(f=>f.target==='visual-search/public-config-v1.js'));
+ const entryBootstrap=direct&&writeView('entry-bootstrap-v1.js',direct,bootstrapOwner);
  const entryApp=writeView('entry-app-v1.js',entry.app);
- const resultView=writeView('result-view-v3.js',entry.view);
+ const resultView=writeView('result-view-v5.js',entry.view);
  entryApp.onDemand={target:resultView.target,version:entry.version,moved:entry.moved};
- const tourView=writeView('tour-view-v3.js',view);
+ const tourView=writeView('tour-view-v4.js',view);
  liveApp.onDemand={target:tourView.target,version,moved,deferred};
  assert(liveApp.gzip<appOwner.gzip_after*.82,'split controller must save at least 18% initially');
  const completeGraphs={...graphs,complete_live:[...graphs.live,...graphs.ondemand],complete_offline:[...graphs.offline,...graphs.ondemand],
@@ -593,7 +685,9 @@ async function build(root,{publicLive=false}={}){
   const item=writeView(name,code);
   return {...item,source:home.styles.source,source_sha256:home.styles.source_sha256};
  }
- const resultStyles=styleVariant('result-styles-v1.js',sheets.code);
+ // Offsets are relative to the inline form. Preserve v1 for tabs whose
+ // form predates this compaction, so they need no full CSS recovery.
+ const resultStyles=styleVariant('result-styles-v2.js',sheets.code);
  resultStyles.full_sha256=hash(sheets.full);
  const owners=[home.styles.source,home.mobileStyles.source].map(file=>cssFiles.find(f=>f.target===file));
  assert(resultStyles.gzip<owners.reduce((n,f)=>n+f.gzip_after,0)*.85,'avoid repeating the form CSS');
@@ -609,8 +703,38 @@ async function build(root,{publicLive=false}={}){
   critical+boundary+sheets.base+waiting);
  const cssTotals={initial:cssFiles.reduce((s,f)=>Object.fromEntries(Object.keys(s).map(k=>[k,s[k]+f[k]])),{raw:0,served:0,gzip_before:0,gzip_after:0})};
  const css={schema:1,tool:'css-tree@'+cssTree.version,policy:'exact-AST printing; styles.css also removes overridden declarations with identical selectors or verified #search-form descendants at equal importance when the later media scope is identical or unconditional; empty media blocks removed; retained tokens and order unchanged',graphs:cssGraphs,totals:cssTotals,files:cssFiles};
- const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles};
+ const manifest={schema:1,tool:'terser@5.51.2',policy:'shared graphs: binding renaming and joining adjacent block const declarations; no expression compression; globals/properties/classes/arity retained; names retained except proven direct-call-only private declarations in the bounded visual asset allowlist',graphs,totals,files,css,home,contact,liveData,liveApp,tourView,entryApp,resultView,resultStyles,entryStyles,publicProfiles,publicCalendarReceipt,entryBootstrap};
  fs.writeFileSync(path.join(root,'visual-search/asset-size.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }
-module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,homeIcons,projectedAPI};
-if(require.main===module)build(process.argv[2]||'v2',{publicLive:process.argv[3]==='--public-live'}).then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});
+module.exports={groupBlockConstants,compile,syntax,inventory,stylesheetInventory,build,privateFunctionBindings,homeForm,projectLanding,projectedAPI,publicBootstrap,publicData};
+// A whole-site archive carries an isolated review plus the separate, pinned
+// public variants. Both use the same unminified owners. Review tags and
+// permissions stay untouched. Do not mix the two profiles in a single graph.
+async function compileSite(directory,publicLive){
+ const root=path.resolve(directory),profile=path.join(root,'visual-search/public-build.json');
+ if(!publicLive&&fs.existsSync(profile)){
+  const {schemaVersion,scenario,profile:mode}=JSON.parse(fs.readFileSync(profile,'utf8'));
+  if(schemaVersion===1&&scenario==='family'&&mode==='review'){
+   const output=path.join(root,'visual-search/live-artifacts');
+   assert(!fs.existsSync(output),'unexpected source of public derivatives');
+   const stage=fs.mkdtempSync(path.join(path.dirname(root),'.search3-public-'));
+   try{
+    fs.cpSync(root,stage,{recursive:true});
+    const live=await build(stage,{publicLive:true});
+    const variants=[live.entryApp,live.entryBootstrap,live.entryStyles,live.liveApp,live.publicCalendarReceipt,
+     live.liveData,live.publicProfiles,live.resultStyles,...live.files.filter(f=>f.projection)];
+    assert.equal(variants.length,10);
+    for(const {target,sha256}of variants){
+     const data=fs.readFileSync(path.join(stage,target));
+     assert.equal(hash(data),sha256);
+     const dest=path.resolve(output,target);
+     assert(dest.startsWith(output+path.sep)&&/\.(?:js|css)$/.test(target));
+     fs.mkdirSync(path.dirname(dest),{recursive:true});
+     fs.writeFileSync(dest,data,{flag:'wx'});
+    }
+   }finally{fs.rmSync(stage,{recursive:true,force:true});}
+  }
+ }
+ return build(root,{publicLive});
+}
+if(require.main===module)compileSite(process.argv[2]||'v2',process.argv[3]==='--public-live').then(m=>console.log('VISUAL_COMPILED_ASSETS '+JSON.stringify(m.totals))).catch(e=>{console.error(e);process.exitCode=1});

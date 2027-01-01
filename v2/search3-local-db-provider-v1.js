@@ -17,11 +17,6 @@ function priceState(listing){
  if(verified?!digest(listing.quoteEvidenceDigest):listing.quoteEvidenceDigest!=null)return'';
  return state;
 }
-function listingOf(row){
- if(!row||!PROVIDERS.has(row.provider)||!positiveId(row.legacyHotelId)||row.currency!=='RUB'||!amount(row.price))return null;
- const listing=row.listing;if(!listing||listing.schema_version!==1||listing.provider!==row.provider||listing.currency!=='RUB'||listing.selection_state!=='refresh_required'||listing.booking_enabled!==false)return null;
- return priceState(listing)&&amount(listing.listingPrice)===amount(row.price)?listing:null;
-}
 // Only an accepted exact LOCAL mapping gives a canonical stay identity. Names
 // and numeric coincidences never promote an unmapped supplier fact.
 function canonicalStay(row,hotelId,kind){
@@ -55,22 +50,40 @@ function rehydrationStay(row,kind,canonical,raw){
  }
  return raw?{basis:'raw',value:raw}:null;
 }
-function rehydrationDescriptor(row,hotelId,tour,operatorName,localMeal,localRoom,meal,room){
- const legacyHotelId=positiveId(row.legacyHotelId),party=rehydrationParty(tour.party);
- if(!legacyHotelId||!party||!operatorName)return null;
+function rehydrationDescriptor(row,hotelId,legacyHotelId,tour,operatorName,localMeal,localRoom,meal,room){
+ const party=rehydrationParty(tour.party);
+ if(!party||!operatorName)return null;
  const mealKey=rehydrationStay(row,'meal',localMeal,meal),roomKey=rehydrationStay(row,'room',localRoom,room);
  if(mealKey===undefined||roomKey===undefined)return null;
  return{schema_version:1,provider:row.provider,anytour_hotel_id:Number(hotelId),legacy_hotel_id:Number(legacyHotelId),
   checkin:String(tour.checkin),nights:tour.nights,party,operator:{name:operatorName},meal:mealKey,room:roomKey};
 }
-function offerTour(row,hotelId){
- const listing=listingOf(row);if(!listing)return null;
- const listingPriceState=priceState(listing),identity=listing.identity,tour=listing.tour,operator=listing.operator;if(!identity||!digest(identity.offer_ref_digest)||!digest(identity.search_ref_digest)||!digest(identity.provider_hotel_ref_digest)||!tour||!operator)return null;
- const price=amount(listing.listingPrice);if(!/^\d{4}-\d{2}-\d{2}$/.test(String(tour.checkin||''))||!Number.isInteger(tour.nights)||tour.nights<1||tour.nights>60)return null;
+// Validate the DB envelope and project the offer in one pass. null rejects
+// the entire snapshot. undefined withholds only this display row. The public
+// single-row adapter below maps both outcomes to its existing null result.
+function readOffer(row,hotelId,grouped){
+ if(!row||!PROVIDERS.has(row.provider))return null;
+ const legacyHotelId=positiveId(row.legacyHotelId);
+ if(!legacyHotelId||row.currency!=='RUB')return null;
+ const price=amount(row.price),listing=row.listing;
+ if(!price||!listing||listing.schema_version!==1||listing.provider!==row.provider||listing.currency!=='RUB'||listing.selection_state!=='refresh_required'||listing.booking_enabled!==false)return null;
+ const listingPriceState=priceState(listing);
+ if(!listingPriceState||amount(listing.listingPrice)!==price)return null;
+ // The DB reader can retain legacy rows without identity. A present but
+ // invalid identity still invalidates the snapshot, even for a broken tour.
+ if(grouped&&!Object.prototype.hasOwnProperty.call(listing,'identity'))return undefined;
+ const identity=listing.identity;
+ if(!identity||!digest(identity.offer_ref_digest)||!digest(identity.search_ref_digest)||!digest(identity.provider_hotel_ref_digest))return null;
+ const tour=listing.tour,operator=listing.operator;
+ if(!tour||!operator||!/^\d{4}-\d{2}-\d{2}$/.test(String(tour.checkin||''))||!Number.isInteger(tour.nights)||tour.nights<1||tour.nights>60)return undefined;
  const localMeal=canonicalStay(row,hotelId,'meal'),localRoom=canonicalStay(row,hotelId,'room');
  const meal=safeText(tour.meal&&tour.meal.raw,160),room=safeText(tour.room&&tour.room.raw,300),placement=safeText(tour.placement&&tour.placement.raw,160),operatorName=safeText(operator.canonical_name||operator.raw,180),party=tour.party||{};
- const rehydration=rehydrationDescriptor(row,hotelId,tour,operatorName,localMeal,localRoom,meal,room);
- return{...(searchMealPlan(row,hotelId,localMeal)?{searchMealPlan:searchMealPlan(row,hotelId,localMeal)}:{}),...(localMeal||localRoom?{localStay:{source:'anytour-hotel-stay-v2',meal:localMeal,room:localRoom}}:{}),...(rehydration?{rehydration}:{}),id:'cached:'+row.provider+':'+identity.offer_ref_digest,provider:row.provider,cachedListing:true,offerIdentityDigest:identity.offer_ref_digest,searchIdentityDigest:identity.search_ref_digest,selectionEnabled:false,quoteRequired:true,listingPriceState,finalPriceReady:listing.listingPriceReady,priceNeedsConfirmation:listingPriceState==='search_price_confirmation_required',price,currency:'RUB',date:String(tour.checkin),nights:tour.nights,meal:{name:meal},roomType:room,placement,operator:{name:operatorName},adults:Number.isInteger(party.adults)?party.adults:undefined,childs:Number.isInteger(party.children)?party.children:undefined};
+ const rehydration=rehydrationDescriptor(row,hotelId,legacyHotelId,tour,operatorName,localMeal,localRoom,meal,room);
+ const plan=localMeal&&searchMealPlan(row,hotelId,localMeal);
+ return{tour:{...(plan?{searchMealPlan:plan}:{}),...(localMeal||localRoom?{localStay:{source:'anytour-hotel-stay-v2',meal:localMeal,room:localRoom}}:{}),...(rehydration?{rehydration}:{}),id:'cached:'+row.provider+':'+identity.offer_ref_digest,provider:row.provider,cachedListing:true,offerIdentityDigest:identity.offer_ref_digest,searchIdentityDigest:identity.search_ref_digest,selectionEnabled:false,quoteRequired:true,listingPriceState,finalPriceReady:listing.listingPriceReady,priceNeedsConfirmation:listingPriceState==='search_price_confirmation_required',price,currency:'RUB',date:String(tour.checkin),nights:tour.nights,meal:{name:meal},roomType:room,placement,operator:{name:operatorName},adults:Number.isInteger(party.adults)?party.adults:undefined,childs:Number.isInteger(party.children)?party.children:undefined},legacyHotelId};
+}
+function offerTour(row,hotelId){
+ return readOffer(row,hotelId,false)?.tour??null;
 }
 function parse(data){
  if(!data||data.source!=='anytour-db-first-results-v1'||data.scopeVersion!==1||!digest(data.scopeDigest)||data.selectionAuthority!==false||!Array.isArray(data.hotels)||data.hotels.length>MAX_HOTELS)return null;
@@ -79,19 +92,10 @@ function parse(data){
   const own=positiveId(group&&group.anytourHotelId),hotel=group&&group.hotel;if(!own||!hotel||hotel.catalog!=='anytour'||positiveId(hotel.id)!==own||!Array.isArray(group.offers))return null;
   const offers=[];for(const stored of group.offers){
    if(++scanned>MAX_OFFERS)return null;
-   const listing=listingOf(stored);
-   // The DB reader can retain legacy display rows without identity. Withhold that
-   // row, never invent an ID or discard independently identified sibling offers.
-   if(listing&&!Object.prototype.hasOwnProperty.call(listing,'identity')){withheldOfferCount++;continue;}
-   // Listing safety and exact identity remain snapshot authority. Only after both
-   // are valid may a display-only projection failure be isolated to this row.
-   if(!listing)return null;
-   const identity=listing.identity;
-   if(!identity||!digest(identity.offer_ref_digest)||!digest(identity.search_ref_digest)||!digest(identity.provider_hotel_ref_digest))return null;
-   const legacyHotelId=positiveId(stored&&stored.legacyHotelId);if(!legacyHotelId)return null;
-   const tour=offerTour(stored,own);
-   if(!tour){withheldOfferCount++;continue;}
-   offers.push({tour,legacyHotelId});offerCount++;
+   const offer=readOffer(stored,own,true);
+   if(offer===null)return null;
+   if(offer===undefined){withheldOfferCount++;continue;}
+   offers.push(offer);offerCount++;
   }
   if(offers.length)hotels.push({anytourHotelId:own,hotel,offers});
  }

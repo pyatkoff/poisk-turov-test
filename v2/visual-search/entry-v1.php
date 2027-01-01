@@ -486,7 +486,7 @@ function v2_visual_search_live_app(array &$versions): bool
     return v2_visual_variant('app.js', 'public-app-v1.js',
         ['./public-config-v1.js', './live-bridge.js', './public-data-v1.js', './public-contact-v1.js',
          '../prototype-search/messenger-context-v1.js', '../prototype-search/messenger-flow-v1.js',
-         './tour-view-v3.js'], 'liveapp', $versions);
+         './tour-view-v4.js'], 'liveapp', $versions);
 }
 
 // A mixed deployment or rollback must keep working with the complete graph.
@@ -495,12 +495,38 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
     $file = __DIR__ . '/' . $variant;
     if (!is_file($file) || is_link($file) || !is_readable($file)) return false;
     $hashes = [];
+    $joined = $scope === 'profiles' || $scope === 'calendarreceipt';
+    $parts = [];
     foreach (array_merge([$parent], $dependencies) as $name) {
         $path = __DIR__ . '/' . $name;
         if (!is_file($path) || !is_readable($path)) return false;
-        $hashes[] = v2_visual_asset_digest($path, $versions);
+        if ($joined) {
+            // The paired scripts reuse the two owners verbatim. Read each
+            // once, with the same bounded byte/digest cache as inline CSS.
+            $part = v2_visual_sheet($path, $versions, 90000);
+            if ($part === null) return false;
+            $parts[] = $part[0];
+            $hashes[] = $part[1];
+        } else {
+            $hashes[] = v2_visual_asset_digest($path, $versions);
+        }
+    }
+    if ($scope === 'entrybootstrap') {
+        // Pin the two owners and the whole body. A truncated deployment
+        // can preserve a valid header while losing the early submit code.
+        $bytes = v2_visual_sheet($file, $versions, 20000)[0] ?? '';
+        $end = strpos($bytes, "\n");
+        if ($end === false) return false;
+        $digest = hash('sha256', implode(' ', $hashes) . "\n" . substr($bytes, $end + 1));
+        return substr($bytes, 0, $end) === '/* Search3 entrybootstrap ' . $digest . ' */';
     }
     $proof = '/* Search3 ' . $scope . ' ' . implode(' ', $hashes) . ' */' . "\n";
+    if ($joined) {
+        // A partial copy can still have a complete header. Check the body
+        // and keep the digest of those same bytes for the versioned URL.
+        $expected = $proof . implode("\n;\n", $parts);
+        return (v2_visual_sheet($file, $versions, strlen($expected))[0] ?? null) === $expected;
+    }
     return file_get_contents($file, false, null, 0, strlen($proof)) === $proof;
 }
 
@@ -508,10 +534,10 @@ function v2_visual_variant(string $parent, string $variant, array $dependencies 
 // keep the independent, versioned stylesheet links.
 function v2_visual_search_result_styles(string $html, array $config, array &$versions): ?string
 {
-    if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v1.js',
+    if (!v2_visual_variant('entry-app-v1.js', 'result-styles-v2.js',
             ['home-form-v1.css', 'home-mobile-v1.css', 'styles.css', 'mobile-controls-v1.css'], 'resultstyles', $versions)
         || !v2_visual_variant('initial-form-v1.css', 'entry-styles-v1.css',
-            ['entry-app-v1.js', 'result-styles-v1.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles', $versions)) return null;
+            ['entry-app-v1.js', 'result-styles-v2.js', 'home-form-v1.css', 'home-mobile-v1.css'], 'entrystyles', $versions)) return null;
     $path = __DIR__ . '/entry-styles-v1.css';
     if (filesize($path) > 95000) return null;
     $css = file_get_contents($path);
@@ -521,7 +547,7 @@ function v2_visual_search_result_styles(string $html, array $config, array &$ver
     if (count($parts) !== 2 || !$parts[0] || !$parts[1]) return null;
     $full = v2_visual_search_public_asset_url('./styles.css', $config, $versions);
     $mobile = v2_visual_search_public_asset_url('./mobile-controls-v1.css', $config, $versions);
-    $module = v2_visual_search_public_asset_url('./result-styles-v1.js', $config, $versions);
+    $module = v2_visual_search_public_asset_url('./result-styles-v2.js', $config, $versions);
     foreach ([$full, $mobile] as $url) {
         $hint = '<link rel="preload" as="style" href="' . $url . '">';
         $sheet = '<link rel="stylesheet" href="' . $url . '">';
@@ -766,6 +792,13 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $graph = array_values(array_diff($graph, $unused));
             }
         }
+        // A results link must pass the URL mapper before any catalog request.
+        // Give the live receiver the capability, never a speculative preload.
+        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
+        $receive = $mode === 'public-live' && $cleanRoute === '/poisk-turov/'
+            && ($config['publicBase'] ?? null) === $cleanRoute
+            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute . '?' . $query
+            && preg_match('/(?:^|&)searched=1(?:&|$)/D', $query);
         // A selected-data adapter must never be paired with the old app.
         // On mixed releases keep the canonical data owner and both messenger
         // scripts. Older complete public adapters are still usable on their own.
@@ -785,6 +818,24 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                     $graph[$index] = $dataScript;
                 }
                 if ($split) {
+                    // Decorate the selected data adapter before the lifecycle binds.
+                    // Splice after data first so packing profiles below cannot shift this index.
+                    $calendar = '../prototype-search/calendar-exact-hotel-v1.js';
+                    $receipt = '../prototype-search/source-receipt-v1.js';
+                    if (($emptyEntry || $receive)
+                        && array_slice($graph, $index + 1, 3) === [$calendar, $receipt, '../prototype-search/search-lifecycle-v1.js']
+                        && v2_visual_variant($calendar, 'public-calendar-receipt-v1.js', [$receipt], 'calendarreceipt', $versions)) {
+                        array_splice($graph, $index + 1, 2, ['./public-calendar-receipt-v1.js']);
+                    }
+                    // Keep the cold form on independent profile scripts. Only a results
+                    // handoff benefits from packing the adjacent profile pair.
+                    // Mixed installs keep both independent defer tags.
+                    $profiles = '../search3-canonical-profiles-v1.js';
+                    $local = '../search3-local-db-provider-v1.js';
+                    if ($receive && $index >= 2 && array_slice($graph, $index - 2, 2) === [$profiles, $local]
+                        && v2_visual_variant($profiles, 'public-profiles-v1.js', [$local], 'profiles', $versions)) {
+                        array_splice($graph, $index - 2, 2, ['./public-profiles-v1.js']);
+                    }
                     $graph = array_values(array_diff($graph, $deferredContact));
                     $app = './public-app-v1.js';
                     $graph[count($graph) - 1] = $app;
@@ -797,13 +848,6 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
                 $tags[] = '<link rel="preload" as="script" href="' . $priority . '" fetchpriority="high">';
             }
         }
-        // A results link must pass the URL mapper before any catalog request.
-        // Give the live receiver the capability, never a speculative preload.
-        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
-        $receive = $mode === 'public-live' && $cleanRoute === '/poisk-turov/'
-            && ($config['publicBase'] ?? null) === $cleanRoute
-            && ($_SERVER['REQUEST_URI'] ?? null) === $cleanRoute . '?' . $query
-            && preg_match('/(?:^|&)searched=1(?:&|$)/D', $query);
         if ($receive) {
             // Validate the query immediately after config. The mapper must
             // complete before the one-shot handoff can start reading data.
@@ -819,6 +863,11 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             if ($src === './public-config-v1.js') {
                 $json = json_encode($config, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 $attributes = ' data-search3-public-config="' . htmlspecialchars($json, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+            }
+            // Advertise the small reader only on the two live form routes.
+            if ($mode === 'public-live' && $src === './public-config-v1.js'
+                && is_file(__DIR__ . '/hotel-suggestions-v1.php')) {
+                $attributes .= ' data-search3-suggestions="1"';
             }
             if ($receive && $src === './public-config-v1.js') {
                 // A stale client only understands "1". Use a distinct marker for
@@ -935,6 +984,11 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
             }
         }
     }
+    // A header link opens a blank search, unlike a form submission. Both
+    // can reuse the shared bootstrap from home. The referrer is only a
+    // cache hint and never authorizes catalog reads or search parameters.
+    $homeReferrer = ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
+        && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
     if ($emptyEntry && $cleanRoute === '/poisk-turov/') {
         $html = v2_visual_search_first_paint($html, $versions);
         if ($standalone) {
@@ -949,11 +1003,18 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         // the complete graph, without a second navigation on submit.
         $critical = str_contains($html, '<style data-search3-initial>');
         $progressive = $critical && !$standalone && $app === './public-app-v1.js'
-            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v3.js'], 'entryapp', $versions);
+            && v2_visual_variant('public-app-v1.js', 'entry-app-v1.js', ['./filter-panel-v1.js', './flight-picker-v18.js', './result-view-v5.js'], 'entryapp', $versions);
         if ($progressive) {
             foreach (['./filter-panel-v1.js', './flight-picker-v18.js'] as $owner) {
                 $url = v2_visual_search_public_asset_url($owner, $config, $versions);
                 $html = v2_visual_search_replace($html, '<script src="' . $url . '" defer></script>', '');
+            }
+            // Only the in-page form can discard home navigation. Keep the
+            // shared, cacheable bootstrap on both sides of a home handoff.
+            if (!$homeReferrer && v2_visual_variant('public-bootstrap-v1.js', 'entry-bootstrap-v1.js', ['public-config-v1.js'], 'entrybootstrap', $versions)) {
+                $shared = v2_visual_search_public_asset_url('./public-bootstrap-v1.js', $config, $versions);
+                $direct = v2_visual_search_public_asset_url('./entry-bootstrap-v1.js', $config, $versions);
+                $html = v2_visual_search_replace($html, 'src="' . $shared . '"', 'src="' . $direct . '"');
             }
             $fullApp = v2_visual_search_public_asset_url('./public-app-v1.js', $config, $versions);
             $entryApp = v2_visual_search_public_asset_url('./entry-app-v1.js', $config, $versions);
@@ -985,11 +1046,10 @@ function v2_visual_search_render(string $mode, array $config = [], array $sitePa
         && ($config['publicBase'] ?? null) === '/poisk-turov/') {
         // Reuse the landing font across the document change. Only uncached
         // result pages vary by this hint. Keep cold deep links on one Latin face.
-        $fromHome = ($receive ?? false) && ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'same-origin'
-            && explode('?', $_SERVER['HTTP_REFERER'] ?? '', 2)[0] === 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . '/';
-        // The landing page already requested the site PNG, versioned by its
+        $fromHome = ($receive ?? false) && $homeReferrer;
+        // Use the same URL on all entries for the site PNG, versioned by its
         // source SVG. Keep the standalone icon on mixed or partial installs.
-        if ($fromHome && function_exists('v2_render_site_favicon')) {
+        if (function_exists('v2_render_site_favicon')) {
             $svg = dirname(__DIR__) . '/favicon.svg';
             $png = dirname(__DIR__) . '/favicon.png';
             $source = '7cdf815174602ef786023e670064fdeb24a61378d97e6581e476c5eefe03d595';
