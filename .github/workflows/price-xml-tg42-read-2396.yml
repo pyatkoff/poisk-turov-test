@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f573ae871f0e3ea3e60534d166da0c654a5af003'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '47caa337351456299bfd021c7259fcc2e292f0ff'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -336,12 +336,22 @@ jobs:
                 if(isset($offers[$key])&&hash('sha256',$offers[$key])===$v['terms_sha256'])$summary['readbacks_matching_terms']++;
             }
             $summary['archived']=count($ad['transport_archive']??[]);
-            $summary['candidate_waiting']=in_array(104497,$ad['waiting']??[],true);
-            $summary['candidate_archived']=isset($ad['transport_archive'][104497]);
-            $summary['candidate_pending']=isset($ad['pending'][104497]);
-            $summary['candidate_matches']=isset($offers[104497])&&hash('sha256',$offers[104497])===($ad['confirmed'][104497]['terms_sha256']??null);
+            $summary['candidate_waiting']=in_array(352,$ad['waiting']??[],true);
+            $summary['candidate_archived']=isset($ad['transport_archive'][352]);
+            $summary['candidate_pending']=isset($ad['pending'][352]);
+            $summary['candidate_matches']=isset($offers[352])&&hash('sha256',$offers[352])===($ad['confirmed'][352]['terms_sha256']??null);
             $summary['recovered_by_event']=0;
             foreach($ad['confirmed'] as $mark)if(isset($mark['observed_event'])&&($mark['at']??0)>1000*$since)$summary['recovered_by_event']++;
+            $focus=$ad['pending'][352]??[];
+            $prior352=$ad['confirmed'][352]??[];
+            $flags352=['pending'=>!!$focus,'verified'=>($prior352['state']??null)==='verified',
+                'prior'=>isset($ad['previous'][352]),'declined'=>isset($ad['declined'][352]),'archived'=>isset($ad['transport_archive'][352]),'repeat_record'=>($ad['transport_archive'][352]['next_record']??null)===($focus['record_id']??''),
+                'same_record'=>($prior352['record_id']??null)===($focus['record_id']??''),
+                'same_version'=>($prior352['version_id']??null)===($focus['version_id']??''),
+                'copy_held'=>isset($ad['held'][352]),'hold'=>isset($j['holds'][352]),
+                'primary'=>isset($j['telegram_pending'][352])||isset($j['telegram_verify'][352]),
+                'blocked_flags'=>count(array_intersect_key($focus,array_flip(['withdrawal','restore','registered','recovered_event','copy_hold','max_hold','unknown_origin']))),
+                'checked'=>is_int($focus['checked']??null),'public_match'=>($prior352['terms_sha256']??null)===hash('sha256',$offers[352]??'')];
             $stages=[];
             foreach(($j['telegram_ads']['pending']??[]) as $key=>$intent){
                 $stage=isset($intent['evidence'])?'evidence':'no_evidence';
@@ -353,9 +363,18 @@ jobs:
                     $digest=$intent['evidence'];
                     unset($intent['evidence'],$intent['registered'],$intent['checked'],$intent['recovered_event']);
                     $file=$base.'/channel-post-operations/price-telegram-'.hash('sha256',json_encode($intent,JSON_THROW_ON_ERROR)).'.json';
-                    $stage.=(int)$key===104497?'_candidate':'_other';
+                    $stage.=(int)$key===352?'_candidate':'_other';
                     if(is_file($file)&&hash_equals($digest,hash('sha256',$raw=bytesOf($file,262144)))){
                         $answer=json_decode($raw,true,64,JSON_THROW_ON_ERROR)[1]??[];
+                        if((int)$key===352){
+                            $plan352=json_decode($raw,true,64,JSON_THROW_ON_ERROR)[0]??[];
+                            $flags352+=['transport_zero'=>($answer['http']??null)===0&&($answer['transport_error']??null)===true,
+                                'empty_data'=>in_array($answer['data']??null,[null,[]],true),
+                                'extra_keys'=>count(array_diff_key($answer,array_flip(['http','transport_error','data']))),
+                                'same_plan'=>($plan352['hash']??null)===($intent['plan']??''),
+                                'same_ad'=>($plan352['mid']??0)===540&&($plan352['tv']??0)===352,
+                                'current_target'=>isset($offers[352])&&hash('sha256',$offers[352])===($intent['terms_sha256']??null)];
+                        }
                         $code=$answer['http']??null;
                         $desc=$answer['data']['description']??'';
                         $stage.=isset($offers[$key])&&hash('sha256',$offers[$key])===($intent['terms_sha256']??null)?'_target_current':'_target_different';
@@ -371,7 +390,7 @@ jobs:
                 }
                 $stages[$stage]=($stages[$stage]??0)+1;
             }
-            return ['free_mib'=>(int)floor(disk_free_space(dirname($journal))/1048576),'transport_summary'=>$summary,'copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
+            return ['free_mib'=>(int)floor(disk_free_space(dirname($journal))/1048576),'check352'=>$flags352,'transport_summary'=>$summary,'copy_pending_stages'=>$stages,'group_counts'=>$groups,'old_refusals_verified'=>$resolved,'subsequent_confirmations'=>$followed,'old_proofs'=>$diagnosis,'pending_at_or_before_0442'=>$older,'pending_due'=>$due,'age_due_retry_reselection_restore'=>array_slice($ages,0,50),'oldest_pending_seconds'=>$age,
                 'pending_age_unknown'=>$unknown,'recent_cycles'=>$history,'cursor_exact'=>true,'cursor_primary'=>count($j['telegram_pending']??[]),
                 'cursor_additional'=>count($j['telegram_ads']['pending']??[]),
                 'cursor_has_queues'=>is_array($j['telegram_pending']??null)&&is_array($j['telegram_ads']['pending']??null),
@@ -390,7 +409,7 @@ jobs:
               $backup='/var/www/anytoour/data/channel-post-operations/before-2396-publisher-'.$new['hook'];
               $after=stamp('2027-01-02T13:50:51+00:00');need($after>0&&$after<=time()+5,'cutoff');
               checkPins($paths,$new,$backup,$old,$after);
-              $limit=hrtime(true)+900000000000;
+              $limit=hrtime(true)+20000000000;
               $trail=[];$writers=[];$matched=null;$v=[];$w=[];$lastW=[];$lastV=[];
               do{
                   // Keep completed cycles in memory. A newer writer may start or rotate
