@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c7e6a9dff6655f55ecc6fcf410183d5a925ebfc6'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'f573ae871f0e3ea3e60534d166da0c654a5af003'
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
@@ -398,11 +398,11 @@ jobs:
                   $a=clockRead($home.'/ready-writer-clock-last.json');
                   $b=clockRead($home.'/ready-verifier-clock-last.json');
                   if($a)$lastW=$a;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-02T15:01:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-02T15:11:00Z')))){
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                   }
                   if($b)$lastV=$b;
-                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-02T15:01:00Z')))){
+                  if(isRecentClock($a,$new['hook'],max($after,stamp('2027-01-02T15:11:00Z')))){
                       $w=$a;
                       $trail[gmdate('c',(int)stamp($a['started_at']))]=[stateOf($a),why($a),is_int($a['hook_exit']??null)?$a['hook_exit']:null];
                       if(published($a))$writers[$a['finished_at']]=$a;
