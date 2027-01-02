@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == 'c6a9f42716fbab769f34db155d5c2de3ae302723'
+    if: github.repository == 'pyatkoff/poisk-turov-test' && github.actor == 'pyatkoff' && github.actor_id == '226193297' && github.event_name == 'push' && github.run_attempt == 1 && github.event.before == '994c83fc9b878bf89521a1cfec343960d9c920af'
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -180,6 +180,14 @@ jobs:
           }
           }
           if($attempt%6===0)echo 'PRICE_STATUS '.stateOf($writer).' '.why($writer).' '.stateOf($verifier).' '.why($verifier).' '.(int)($writer['hook_exit']??-1).PHP_EOL;
+          if($attempt%6===0){
+              $stats=[];
+              foreach(['scanned_pairs','primary_waiting','additional_waiting','xml_exact','telegram_existing','telegram_same_terms','telegram_new_pending','additional_registered','ready_primary_pending','ready_additional_pending','ready_active_held']as $key)
+                  $stats[$key]=is_int($writer[$key]??null)?$writer[$key]:null;
+              $stats['age']=time()-strtotime($writer['finished_at']??'');
+              $stats['issues']=array_values(array_intersect(['scan','source','blocked','xml','primary','additional','verification'],(array)($writer['ready_issues']??[])));
+              echo 'PRICE_COUNTS '.json_encode($stats).PHP_EOL;
+          }
           need(($writer['state']??null)==='published'&&($verifier['state']??null)==='verified','cycle_running');
           foreach([$writer,$verifier] as $last){
                $ended=strtotime($last['finished_at']??'');
