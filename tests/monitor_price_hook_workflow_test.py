@@ -128,7 +128,7 @@ class ExistingCollectorHook(unittest.TestCase):
             calls = (work / 'calls').read_text().splitlines()
             self.assertEqual(len(calls), 5)
             self.assertEqual((work / 'delays').read_text().splitlines()[-2:], ['0', '330'])
-            env['VERIFY_BUNDLE'] = '14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a'
+            env['VERIFY_BUNDLE'] = '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783'
             self.assertEqual(run(), 0)
             self.assertIn(env['VERIFY_BUNDLE'], (work / 'calls').read_text().splitlines()[-1])
             env['VERIFY_BUNDLE'] = NativeWindowRouting.bundle
@@ -361,8 +361,8 @@ esac
 
     def test_price27316_compatible_bundle_is_checked_before_production_copy(self):
         source = (ROOT / '.github/workflows/collect-anytour-tours.yml').read_text()
-        expected = '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783'
-        self.assertEqual(source.count('ref: 2c683c5a342580f5a03f573a1e0f4e2756ccf56a'), 2)
+        expected = 'bf8a724c29c7e73eee0d9ef26ae2a3eae618c8f2268af72dd7234762ae2eafc6'
+        self.assertEqual(source.count('ref: b771dd6038bc5fcb3edd6d4872224981ee7ee9a6'), 2)
         guard = 'test "$(sha256sum "$RUNNER_TEMP/monitor-price-hook.php" | cut -d' + "' '" + ' -f1)" = ' + expected
         self.assertEqual(source.count(guard), 2)
         self.assertIn('php hotel-price-publisher/tools/direct_demand/operations/test-monitor-price-27316-cycle.php', source)
@@ -465,6 +465,7 @@ esac
             '22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b',
             '6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be',
             '3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66',
+            'bf8a724c29c7e73eee0d9ef26ae2a3eae618c8f2268af72dd7234762ae2eafc6',
             '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783',
             '14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a',
             'a84cf6c67a5cfd73cb9bb683213eb5119a8faf3e0a4f2688ea4f95c2dce01130',
@@ -1354,7 +1355,7 @@ class NativeWindowRouting(unittest.TestCase):
     def test_native_minima_are_bound_and_cannot_recollect_or_publish(self):
         now = int(datetime.now(timezone.utc).timestamp())
         sha, grant = 'c' * 64, 'd' * 64
-        earlier = '14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a'
+        earlier = '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783'
         doc = dict(workflow_sha=self.head, policy_sha256=grant, bundle_sha256=self.bundle,
                    receipt_sha256=self.receipt, snapshot_sha256=sha, records=1043,
                    offers=312, unread=10, calculation_ms=38909)
@@ -1466,7 +1467,7 @@ class NativeWindowRouting(unittest.TestCase):
 
     receipt = 'a' * 64
     head = 'b' * 40
-    bundle = '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783'
+    bundle = 'bf8a724c29c7e73eee0d9ef26ae2a3eae618c8f2268af72dd7234762ae2eafc6'
     content_at = '2026-12-04T00:00:00Z'
     handoff_at = '2026-12-04T00:00:05Z'
 
@@ -2593,6 +2594,23 @@ ssh() {
         verify(False, recipe=source.replace(adaptive_pin, '0' * 64))
         verify(False, recipe=source.replace('offset < 2700', 'offset < 3600'))
         # Check the prior release after restoring operator whitespace.
+        self.assertEqual(source.count("'bf8a724c29c7e73eee0d9ef26ae2a3eae618c8f2268af72dd7234762ae2eafc6',"), 1)
+        source = source.replace("'bf8a724c29c7e73eee0d9ef26ae2a3eae618c8f2268af72dd7234762ae2eafc6',", '')
+        lines = source.splitlines(keepends=True)
+        for indices, compact, original in (
+            ([146, 149, 150, 154, 158, 164, 167, 175, 177, 179, 185, 191, 200, 203, 205, 210, 224, 226, 230], 'if(', 'if ('),
+            ([147, 149, 163, 198, 219, 224, 226], '){', ') {'),
+            ([147, 163, 198], 'foreach(', 'foreach ('),
+            ([201, 220, 221, 227], '=', ' = '),
+            ([136, 146, 149, 153, 158], '&&', ' && '),
+            ([154], '||', ' || '),
+            ([146, 150, 158, 164, 175, 177, 179, 185, 191, 200, 205, 210, 216], ')throw', ') throw'),
+        ):
+            for index in indices:
+                lines[index] = lines[index].replace(compact, original)
+        source = ''.join(lines)
+        verify(True, recipe=source)
+        # Check the prior release after restoring operator whitespace.
         self.assertEqual(source.count("'20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783',"), 1)
         source = source.replace("'20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783',", '')
         lines = source.splitlines(keepends=True)
@@ -3357,14 +3375,14 @@ ssh() {
         self.assertFalse(self.ssh_log.exists())
 
     def test_retired_publisher_cannot_consume_a_new_window(self):
-        for retired in ('a84cf6c67a5cfd73cb9bb683213eb5119a8faf3e0a4f2688ea4f95c2dce01130', '9562bbd7302cdf467265fbd63ff6d83c34fa93287f9b7027e6f20c4a448fd53e', 'e5a28baa8276ecad9da44bd8c0e1c2b6f41748cacb9889c91cf8721c6265db2f', '7107fee84c004178dad2d716c614a59fae5011fe1bb3100bc5f622fd94994b4d', 'ebbfc60f64c04e69cfa87e51ef2054acd795ca38df8733945cbf7cd2d574a522', 'ef442b1b5d2394652f47bfd96a6ad644afab4ad7505db9e0cd70ec2de3d0e82f', 'fe60ce3dcb7370bd6aae8396ebf0e2e0dc8a1488694b4519df63948d95b55b4a', '3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66', '6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be', '22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b', '1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb', '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade', '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0', '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c', 'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc', '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
+        for retired in ('14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a', 'a84cf6c67a5cfd73cb9bb683213eb5119a8faf3e0a4f2688ea4f95c2dce01130', '9562bbd7302cdf467265fbd63ff6d83c34fa93287f9b7027e6f20c4a448fd53e', 'e5a28baa8276ecad9da44bd8c0e1c2b6f41748cacb9889c91cf8721c6265db2f', '7107fee84c004178dad2d716c614a59fae5011fe1bb3100bc5f622fd94994b4d', 'ebbfc60f64c04e69cfa87e51ef2054acd795ca38df8733945cbf7cd2d574a522', 'ef442b1b5d2394652f47bfd96a6ad644afab4ad7505db9e0cd70ec2de3d0e82f', 'fe60ce3dcb7370bd6aae8396ebf0e2e0dc8a1488694b4519df63948d95b55b4a', '3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66', '6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be', '22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b', '1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb', '1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade', '37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0', '995a2f682c54027627f981499f5471b6d7614246c02c3ce0fb19b4838820fb3c', 'd445e9431b2e898caa479b92c839e6487063f8925d1427bbaf8cad30658b69fc', '7f5704d1598755a962438b26d8a03f475673770177e520290ec60f9d127553b2', '92b4f142e4d06f82928cd5c9e2357c2df74a32132fa70453fb5b6eb3d873cbac', '925829465c37d2d2dbb11e93b9b3073b4cfaf8389cb9913896f66bfcc587b403', '8a37d136258c39e49a274d1530c2e3d2d4f0d12692e766ab88a8dab42a977c80', '7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e', '97e86296658756fd2f2b38f3616c1d4c4dd3e019bca3c9f318657c4c7716f444', '382f95bde9dfbb4a93f8054fec92f0cdbea680a69a9ca4179fec7554044352d9', 'a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e', 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564', '0' * 64):
             self.write_records(self.window(bundle_sha256=retired))
             result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.ssh_log.exists())
 
     def test_existing_one_shot_grant_can_use_the_previous_installed_bundle(self):
-        prior = '14c2b7b33f0b0334cb58eea097c2bd4a71e74e9557ba88c1c33f7bd475c2e16a'
+        prior = '20fd450f8bf0c720c5da37426c427213ad97f85f0d7ce0bb7fa278d1e80b2783'
         self.write_records(self.window(bundle_sha256=prior))
         result = self.run_step('Publish only from the verified native TOP500 receipt', RECEIPT_SHA256=self.receipt)
         self.assertEqual(result.returncode, 0, result.stderr)
